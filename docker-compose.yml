@@ -18,7 +18,9 @@ services:
     volumes:
       - postgres-data:/var/lib/postgresql/data
     healthcheck:
-      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-finance}"]
+      # The temporary server used during first-run migrations only listens on a Unix socket.
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres} -d ${POSTGRES_DB:-finance}"]
+      start_period: 3m
       interval: 10s
       timeout: 5s
       retries: 10
@@ -107,7 +109,7 @@ services:
       retries: 15
       start_period: 20s
 
-  # ── Backend (.NET 10 API) ─────────────────────────────────────────────────────
+  # ── Backend (.NET 11 API) ─────────────────────────────────────────────────────
   # Waits for GoTrue to be healthy, then runs EF migrations before starting to
   # accept requests. Demo data is seeded separately by the `db-seed` service.
   backend:

@@ -1,7 +1,7 @@
 # syntax=docker/dockerfile:1
 
 # ---- Build stage ----
-FROM mcr.microsoft.com/dotnet/sdk:10.0 AS build
+FROM mcr.microsoft.com/dotnet/sdk:11.0 AS build
 WORKDIR /src
 
 # Copy solution-level files + project manifests first so `restore` is layer-cached
@@ -19,7 +19,7 @@ RUN dotnet publish src/FinanceTracker.Api/FinanceTracker.Api.csproj \
     -c Release -o /app --no-restore
 
 # ---- Runtime stage ----
-FROM mcr.microsoft.com/dotnet/aspnet:10.0 AS final
+FROM mcr.microsoft.com/dotnet/aspnet:11.0 AS final
 WORKDIR /app
 
 # curl: used by the docker compose HEALTHCHECK (aspnet image ships neither

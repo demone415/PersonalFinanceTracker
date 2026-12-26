@@ -74,7 +74,7 @@ public sealed class ReceiptFetchMessagingTests : IAsyncLifetime
         await host.StartAsync();
         try
         {
-            var bus = host.Services.GetRequiredService<IMessageBus>();
+            var bus = host.MessageBus();
             await bus.PublishAsync(new ReceiptFetchRequested(Guid.NewGuid(), Guid.NewGuid(), "t=1&s=1&fn=1&i=1&fp=1&n=1"));
 
             // Throws TimeoutException (failing the test) if the message never arrives.

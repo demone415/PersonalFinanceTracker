@@ -12,7 +12,7 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ```
 /
-├── backend/          .NET 10 solution (Clean Architecture + Feature Slices)
+├── backend/          .NET 11 solution (Clean Architecture + Feature Slices)
 ├── frontend/         React 19.2 SPA (Feature Sliced Design)
 ├── docker-compose.yml
 └── ARCHITECTURE.md   authoritative source for design decisions
