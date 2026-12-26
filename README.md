@@ -28,7 +28,7 @@ Full-stack приложение для учёта личных финансов 
 ## Технологический стек
 
 ### Backend (`backend/`)
-- **.NET 10** — Clean Architecture + Feature Slices (без CQRS), решение в формате `.slnx`
+- **.NET 11** — Clean Architecture + Feature Slices (без CQRS), решение в формате `.slnx`
 - **ASP.NET Core Web API** — URL-versioning (`/api/v1/`), Scalar UI
 - **EF Core + PostgreSQL** (миграции, глобальные query-фильтры, GUID v7, optimistic locking через `xmin`)
 - **Hangfire** — фоновые задания (очередь чеков, импорт/экспорт) с хранением в PostgreSQL
@@ -65,7 +65,7 @@ Full-stack приложение для учёта личных финансов 
 - **Docker** и **Docker Compose** (v2)
 
 Для локальной разработки без Docker:
-- **.NET SDK 10**
+- **.NET SDK 11**
 - **Node.js 20+** и **npm**
 - Запущенные PostgreSQL, Redis, RabbitMQ, MinIO, GoTrue (проще поднять через `docker compose`)
 
@@ -216,7 +216,7 @@ npm run type-check
 
 ```
 /
-├── backend/              .NET 10 (Clean Architecture + Feature Slices)
+├── backend/              .NET 11 (Clean Architecture + Feature Slices)
 │   ├── src/
 │   │   ├── FinanceTracker.Api
 │   │   ├── FinanceTracker.Application

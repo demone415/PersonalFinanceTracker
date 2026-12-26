@@ -24,9 +24,9 @@
 ### Backend
 | Компонент             | Технология                                          |
 |-----------------------|-----------------------------------------------------|
-| Язык / Платформа      | C# 14, .NET 10                                      |
+| Язык / Платформа      | C# 15, .NET 11                                      |
 | Архитектура           | Clean Architecture + Feature Slices                 |
-| ORM                   | EF Core 10                                          |
+| ORM                   | EF Core 11                                          |
 | Шина сообщений        | Wolverine (поверх RabbitMQ) + Outbox/Inbox в PostgreSQL |
 | HTTP клиенты          | Refit 10.x + Polly                                  |
 | Фоновые задачи        | Hangfire (persistence в PostgreSQL)                 |
@@ -946,7 +946,7 @@ jobs:
 | GUID v7 для всех PK | Упорядоченность по времени → локальность B-tree индекса (быстрее v4); id не секрет — защита ресурсов через authz + rate-limit + случайный object key |
 | Idempotency Key | Защита от дублирования транзакций при retry на клиенте |
 | Supabase PostgreSQL для Hangfire + Wolverine | Единая БД, нет дополнительных зависимостей |
-| **Durable Postgres-outbox отложен (M3)** | `WolverineFx.Postgresql`/`.EntityFrameworkCore` тянут `Weasel.Postgresql` → `Npgsql 9`, что конфликтует с `Npgsql 10` (EF Core 10). Транзакционный outbox к тому же требует, чтобы публикация участвовала в EF-транзакции продьюсера (`IDbContextOutbox`/middleware Wolverine), а это завязано на Wolverine-handler'ы — наш продьюсер `ReceiptScanService` обычный сервис. Поэтому `ReceiptFetchRequested` публикуется **после** коммита, а долговечность обеспечивается строкой `Receipt` (источник истины) + recurring-диспетчером: потерянное «wake-up»-сообщение восстанавливается следующим проходом sweep. Очередь подключена только `WolverineFx` + `WolverineFx.RabbitMQ`. Вернуться к durable-outbox — когда Weasel перейдёт на Npgsql 10. |
+| **Durable Postgres-outbox отложен (M3)** | При первоначальном выборе стека версии Npgsql у Weasel и EF Core были несовместимы. После перехода на EF Core 11 и Wolverine 7 схема доставки сохранена. `ReceiptScanService` публикует `ReceiptFetchRequested` **после** коммита. Если сообщение потеряется, периодический диспетчер найдёт ожидающий чек по записи `Receipt`. Перед подключением outbox нужно проверить совместимость пакетов с Npgsql 11 и включить публикацию в транзакцию EF Core. |
 | Глобальная FIFO-очередь + round-robin (1 воркер) | Не превышаем лимит провайдера, не зовём API параллельно, честное распределение между юзерами (новые сканы входят через round-robin dispatch, не прямым enqueue) |
 | Async импорт/экспорт через MinIO + BackgroundTask | Тяжёлые операции вне request-потока; файлы — в приватном S3-бакете; скачивание через ручку сервиса (стрим + проверка владельца + rate-limit), без presigned URL; object key — криптослучайный токен |
 | EF Core global query filters | Изоляция по UserId по умолчанию, а не дисциплиной разработчика; admin — IgnoreQueryFilters |

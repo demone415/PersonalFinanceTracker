@@ -44,7 +44,7 @@ public sealed class CurrencyAggregationPostgresTests : IAsyncLifetime
                 "CREATE SCHEMA IF NOT EXISTS auth; " +
                 "CREATE TABLE IF NOT EXISTS auth.users (id uuid PRIMARY KEY);");
             await ctx.Database.MigrateAsync();
-            await ctx.Database.ExecuteSqlInterpolatedAsync(
+            await ctx.Database.ExecuteSqlAsync(
                 $"INSERT INTO auth.users (id) VALUES ({User}) ON CONFLICT DO NOTHING;");
         }
         catch (Exception ex) when (ex is not Xunit.SkipException)
