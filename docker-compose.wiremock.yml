@@ -1,0 +1,13 @@
+# Keep mock receipts, pending jobs and Redis counters separate from normal development.
+name: ft-receipts
+
+services:
+  backend:
+    depends_on:
+      wiremock:
+        condition: service_healthy
+    environment:
+      ReceiptProvider__BaseUrl: http://wiremock:8080
+      ReceiptProvider__Token: wiremock
+      ReceiptProvider__DailyGlobalLimit: ${WIREMOCK_DAILY_LIMIT:-15}
+      ReceiptProvider__PerUserDailyLimit: ${WIREMOCK_USER_LIMIT:-5}

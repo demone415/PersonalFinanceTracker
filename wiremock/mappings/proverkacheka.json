@@ -1,0 +1,50 @@
+{
+  "mappings": [
+    {
+      "name": "ProverkaCheka - simulated provider error selected by FN",
+      "priority": 1,
+      "request": {
+        "method": "POST",
+        "urlPath": "/api/v1/check/get",
+        "formParameters": {
+          "token": { "equalTo": "wiremock" },
+          "qrraw": { "matches": "(.*&)?fn=990000000000000[02345](&.*)?" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json; charset=utf-8" },
+        "body": "{{formData request.body 'form' urlDecode=true}}{{regexExtract form.qrraw 'fn=990000000000000([02345])' 'error'}}{\"code\":{{error.0}},\"data\":\"WireMock: simulated provider error\"}",
+        "transformers": ["response-template"]
+      }
+    },
+    {
+      "name": "ProverkaCheka - receipt",
+      "priority": 5,
+      "request": {
+        "method": "POST",
+        "urlPath": "/api/v1/check/get",
+        "formParameters": {
+          "token": { "equalTo": "wiremock" },
+          "qrraw": { "matches": "(?=.*\\bt=[0-9]+T[0-9]+)(?=.*\\bs=[0-9]+([.][0-9]{1,2})?(&|$))(?=.*\\bfn=[0-9]+)(?=.*\\bi=[0-9]+)(?=.*\\bfp=[0-9]+)(?=.*\\bn=[1-4]).*" }
+        }
+      },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json; charset=utf-8" },
+        "bodyFileName": "proverkacheka-receipt.json.hbs",
+        "transformers": ["response-template"]
+      }
+    },
+    {
+      "name": "ProverkaCheka - missing or invalid form",
+      "priority": 10,
+      "request": { "method": "POST", "urlPath": "/api/v1/check/get" },
+      "response": {
+        "status": 200,
+        "headers": { "Content-Type": "application/json; charset=utf-8" },
+        "jsonBody": { "code": 0, "data": "Invalid token or QR" }
+      }
+    }
+  ]
+}

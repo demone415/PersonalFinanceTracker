@@ -1,0 +1,25 @@
+{{formData request.body 'form' urlDecode=true}}
+{{regexExtract form.qrraw 's=([0-9.]+)' 'amount'}}
+{{regexExtract form.qrraw 'fn=([0-9]+)' 'fn'}}
+{{regexExtract form.qrraw 'i=0*([0-9]+)' 'fd'}}
+{{regexExtract form.qrraw 'fp=([0-9]+)' 'fp'}}
+{{#assign 'kopecks'}}{{numberFormat (math amount.0 '*' 100) groupingUsed=false maximumFractionDigits=0}}{{/assign}}
+{
+  "code": 1,
+  "first": 1,
+  "data": {
+    "json": {
+      "user": "Тестовый магазин WireMock",
+      "userInn": "7700000000",
+      "retailPlaceAddress": "Тестовая улица, 1",
+      "shiftNumber": 1,
+      "fiscalDocumentNumber": {{fd.0}},
+      "fiscalDriveNumber": "{{fn.0}}",
+      "fiscalSign": "{{fp.0}}",
+      "totalSum": {{kopecks}},
+      "items": [
+        { "name": "Тестовый товар", "price": {{kopecks}}, "quantity": 1, "sum": {{kopecks}} }
+      ]
+    }
+  }
+}

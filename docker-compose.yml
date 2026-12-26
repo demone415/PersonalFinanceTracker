@@ -72,6 +72,17 @@ services:
       timeout: 5s
       retries: 10
 
+  # Standalone: docker compose -p ft-receipts up -d wiremock. Use docker-compose.wiremock.yml
+  # to point the backend at this service with a dedicated test token.
+  wiremock:
+    image: wiremock/wiremock:3.13.3-alpine
+    profiles: [wiremock]
+    ports:
+      - "127.0.0.1:8081:8080"
+    volumes:
+      - ./wiremock/mappings:/home/wiremock/mappings:ro
+      - ./wiremock/__files:/home/wiremock/__files:ro
+
   # ── Supabase GoTrue (authentication; issues HS256 JWTs) ─────────────────────
   # Serves at root on port 9999. The frontend nginx proxies /auth/v1/* → :9999/
   # (strips the prefix). The .NET backend calls it internally at :9999/admin/*.
