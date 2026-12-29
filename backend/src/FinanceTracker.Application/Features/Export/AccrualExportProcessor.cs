@@ -172,7 +172,8 @@ public sealed class AccrualExportProcessor(
                 a.Amount,
                 a.Currency,
                 a.ExchangeRate,
-                a.Category != null ? a.Category.Name : null,
+                a.Category != null && (a.Category.IsSystem || a.Category.UserId == ownerId)
+                    ? a.Category.Name : null,
                 a.Description,
                 a.IncludeInStats,
                 a.GroupId,

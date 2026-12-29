@@ -82,6 +82,7 @@ public sealed class AccrualService(
         var userId = currentUser.UserId
             ?? throw new ForbiddenAccessException("Authentication required.");
 
+        await EnsureCategoryForOwnerAsync(userId, request.CategoryId, cancellationToken);
         await EnsureExchangeRateForForeignCurrencyAsync(
             userId, request.Currency, request.ExchangeRate, cancellationToken);
 
@@ -114,6 +115,7 @@ public sealed class AccrualService(
     {
         var accrual = await LoadOwnedAsync(id, cancellationToken);
 
+        await EnsureCategoryForOwnerAsync(accrual.UserId, request.CategoryId, cancellationToken);
         await EnsureExchangeRateForForeignCurrencyAsync(
             accrual.UserId, request.Currency, request.ExchangeRate, cancellationToken);
 
@@ -139,7 +141,17 @@ public sealed class AccrualService(
     {
         var accrual = await LoadOwnedAsync(id, cancellationToken);
         var ownerId = accrual.UserId;
+        Receipt? receipt = null;
+        if (accrual.ReceiptId is { } receiptId)
+        {
+            // Do not delete a receipt belonging to another user, including when an
+            // administrator deletes an accrual with an inconsistent legacy link.
+            receipt = await db.Receipts.FirstOrDefaultAsync(
+                r => r.Id == receiptId && r.UserId == ownerId, cancellationToken);
+        }
         db.Accruals.Remove(accrual);
+        if (receipt is not null)
+            db.Receipts.Remove(receipt);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await InvalidateDashboardAsync(ownerId, cancellationToken);
     }
@@ -178,8 +190,7 @@ public sealed class AccrualService(
             return ToReceiptDto(existing);
         }
 
-        var userId = currentUser.UserId!.Value;
-        var receipt = Receipt.CreateManual(userId, (long)Math.Round(accrual.Amount * 100m, MidpointRounding.AwayFromZero), accrual.Date);
+        var receipt = Receipt.CreateManual(accrual.UserId, (long)Math.Round(accrual.Amount * 100m, MidpointRounding.AwayFromZero), accrual.Date);
         db.Receipts.Add(receipt);
         accrual.SetReceipt(receipt.Id);
         await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -226,6 +237,17 @@ public sealed class AccrualService(
     }
 
     // ── Helpers ───────────────────────────────────────────────────────────────
+
+    private async Task EnsureCategoryForOwnerAsync(Guid ownerId, Guid? categoryId, CancellationToken cancellationToken)
+    {
+        if (categoryId is null)
+            return;
+
+        var exists = await db.Categories.AnyAsync(
+            c => c.Id == categoryId && (c.IsSystem || c.UserId == ownerId), cancellationToken);
+        if (!exists)
+            throw new NotFoundException(nameof(Category), categoryId.Value);
+    }
 
     /// <summary>
     /// Enforces the currency-aggregation contract at the source of truth: a

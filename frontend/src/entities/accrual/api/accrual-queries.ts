@@ -73,7 +73,7 @@ export function useImportAccruals() {
 export function useScanQr() {
   const qc = useQueryClient()
   return useMutation({
-    mutationFn: (qrRaw: string) => accrualApi.scanQr(qrRaw),
+    mutationFn: (input: { qrRaw: string; exchangeRate?: number }) => accrualApi.scanQr(input),
     onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
   })
 }

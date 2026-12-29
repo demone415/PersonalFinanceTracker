@@ -12,7 +12,7 @@
     <PackageVersion Include="ZiggyCreatures.FusionCache.Backplane.StackExchangeRedis" Version="2.6.0" />
     <PackageVersion Include="ZiggyCreatures.FusionCache.Serialization.SystemTextJson" Version="2.6.0" />
   </ItemGroup>
-  <!-- External providers: Refit (ProverkaCheka client) + Polly resilience (retry +
+  <!-- External providers: Refit (ProverkaCheka client) + Polly resilience (timeout +
        circuit breaker) via Microsoft.Extensions.Http.Resilience; StackExchange.Redis
        for the receipt daily-quota rate limiter (INCR + TTL, fail-closed). -->
   <ItemGroup>

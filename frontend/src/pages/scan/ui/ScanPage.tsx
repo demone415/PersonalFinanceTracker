@@ -2,6 +2,9 @@ import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { Loader2, QrCode, ScanLine } from 'lucide-react'
 import { useScanQr, type ScanQrResult } from '@/entities/accrual'
+import { useProfile } from '@/entities/profile'
+import { Input } from '@/shared/ui/input'
+import { Label } from '@/shared/ui/label'
 import { useCapabilities } from '@/entities/capabilities'
 import { QrScanner, ReceiptStatusIndicator } from '@/features/receipt-scan'
 import { Button } from '@/shared/ui/button'
@@ -9,7 +12,7 @@ import { Button } from '@/shared/ui/button'
 /** Maps a failed scan-qr request to a user-facing message by HTTP status. */
 function scanErrorMessage(error: Error): string {
   const status = Number(error.message.match(/Request failed: (\d+)/)?.[1])
-  if (status === 400) return 'QR-код не похож на фискальный чек. Проверьте код и попробуйте снова.'
+  if (status === 400) return 'Проверьте QR-код и курс валюты, затем попробуйте снова.'
   if (status === 429) return 'Слишком много сканирований. Подождите немного и попробуйте позже.'
   if (status === 503) return 'Загрузка чеков сейчас недоступна на сервере.'
   return 'Не удалось отправить чек. Попробуйте ещё раз.'
@@ -18,13 +21,16 @@ function scanErrorMessage(error: Error): string {
 export function ScanPage() {
   const { data: capabilities } = useCapabilities()
   const scanMutation = useScanQr()
+  const { data: profile, isError: profileError } = useProfile()
+  const [exchangeRate, setExchangeRate] = useState('')
   const [result, setResult] = useState<ScanQrResult | null>(null)
 
   // Stay optimistic while the flag loads; only block once it's explicitly false.
   const scanningDisabled = capabilities?.receiptScanning === false
 
   function handleDecode(qrRaw: string) {
-    scanMutation.mutate(qrRaw, { onSuccess: setResult })
+    const rate = Number(exchangeRate)
+    scanMutation.mutate({ qrRaw, exchangeRate: profile?.currency !== 'RUB' ? rate : undefined }, { onSuccess: setResult })
   }
 
   function reset() {
@@ -71,7 +77,16 @@ export function ScanPage() {
       ) : (
         // ── Scanning (T4.3.1 / T4.3.2) ──────────────────────────────────────
         <section className="space-y-3">
-          <QrScanner onDecode={handleDecode} disabled={scanMutation.isPending} />
+          {profile && profile.currency !== 'RUB' && (
+            <div className="space-y-1">
+              <Label htmlFor="scan-rate">Курс: 1 RUB в {profile.currency} *</Label>
+              <Input id="scan-rate" type="number" min="0" step="any" value={exchangeRate}
+                onChange={(event) => setExchangeRate(event.target.value)} />
+              <p className="text-xs text-muted-foreground">Введите положительный курс до сканирования.</p>
+            </div>
+          )}
+          {profileError && <p className="text-sm text-destructive">Не удалось загрузить основную валюту. Обновите страницу.</p>}
+          <QrScanner onDecode={handleDecode} disabled={scanMutation.isPending || !profile || (profile.currency !== 'RUB' && !(Number(exchangeRate) > 0 && Number.isFinite(Number(exchangeRate))))} />
 
           {scanMutation.isPending && (
             <p className="flex items-center gap-2 text-sm text-muted-foreground">

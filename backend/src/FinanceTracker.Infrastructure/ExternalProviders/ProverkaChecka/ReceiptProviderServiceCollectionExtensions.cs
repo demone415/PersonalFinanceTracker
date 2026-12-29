@@ -12,7 +12,7 @@ namespace FinanceTracker.Infrastructure.ExternalProviders.ProverkaChecka;
 
 /// <summary>
 /// Composition for the ПроверкаЧека integration (Story 4.1): the Refit client
-/// wrapped in a Polly resilience pipeline (retry + circuit breaker + timeout),
+/// wrapped in a Polly resilience pipeline (circuit breaker + timeout),
 /// the receipt provider, and the Redis-backed daily-quota rate limiter.
 /// </summary>
 public static class ReceiptProviderServiceCollectionExtensions
@@ -45,17 +45,15 @@ public static class ReceiptProviderServiceCollectionExtensions
         services.AddSingleton<IReceiptFeatureGate, ProverkaCheckaReceiptFeatureGate>();
 
         // Refit client → typed HttpClient with the provider base address, then the
-        // resilience pipeline. The pipeline's defaults already treat 5xx/408/timeouts
-        // and HttpRequestException as transient (HttpClientResiliencePredicates).
+        // resilience pipeline. Each processor pass acquires one quota slot, so it
+        // must send at most one HTTP request; retries belong to the receipt queue.
         services.AddRefitClient<IProverkaCheckaApi>()
+            .ConfigurePrimaryHttpMessageHandler(() => new HttpClientHandler { AllowAutoRedirect = false })
             .ConfigureHttpClient(client =>
             {
                 client.BaseAddress = new Uri(providerOptions.BaseUrl);
 
-                // Let the resilience pipeline own all timeouts. HttpClient.Timeout
-                // spans the whole send (every retry), so a finite value here would
-                // abort the pipeline mid-retry; the per-attempt AddTimeout below is
-                // the correct boundary.
+                // Let the resilience pipeline own the request timeout.
                 client.Timeout = Timeout.InfiniteTimeSpan;
             })
             .AddResilienceHandler("proverka-checka", (builder, context) =>
@@ -64,13 +62,6 @@ public static class ReceiptProviderServiceCollectionExtensions
                     .GetRequiredService<IOptions<ProverkaCheckaOptions>>().Value;
 
                 builder
-                    .AddRetry(new HttpRetryStrategyOptions
-                    {
-                        MaxRetryAttempts = 3,
-                        BackoffType = DelayBackoffType.Exponential,
-                        UseJitter = true,
-                        Delay = TimeSpan.FromSeconds(1),
-                    })
                     .AddCircuitBreaker(new HttpCircuitBreakerStrategyOptions
                     {
                         FailureRatio = 0.5,

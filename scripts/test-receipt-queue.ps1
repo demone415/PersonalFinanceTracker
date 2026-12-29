@@ -32,10 +32,17 @@ function Get-DemoHeaders($Email) {
     @{ Authorization = "Bearer $($auth.access_token)" }
 }
 
-function Test-Scan($Headers, $Number, $ExpectedStatus, $ExpectedCalls) {
+function Test-Scan($Headers, $Number, $ExpectedStatus, $ExpectedCalls, [switch]$CheckReplay) {
     $qr = "t=20261225T1815&s=349.93&fn=9900000000000001&i=$Number&fp=987654321&n=1"
     $body = @{ qrRaw = $qr } | ConvertTo-Json
-    $scan = Invoke-RestMethod "$api/api/v1/accruals/scan-qr" -Headers $Headers -Method Post -ContentType application/json -Body $body
+    $scanHeaders = $Headers + @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
+    $scan = Invoke-RestMethod "$api/api/v1/accruals/scan-qr" -Headers $scanHeaders -Method Post -ContentType application/json -Body $body
+    if ($CheckReplay) {
+        $replay = Invoke-RestMethod "$api/api/v1/accruals/scan-qr" -Headers $scanHeaders -Method Post -ContentType application/json -Body $body
+        if ($replay.accrualId -ne $scan.accrualId -or $replay.receiptId -ne $scan.receiptId) {
+            throw 'Replaying a scan created another transaction or receipt.'
+        }
+    }
     $deadline = [DateTimeOffset]::UtcNow.AddSeconds(90)
     do {
         Start-Sleep -Seconds 2
@@ -51,6 +58,10 @@ function Test-Scan($Headers, $Number, $ExpectedStatus, $ExpectedCalls) {
             throw "Unexpected receipt state or timeout for FD $Number. Got $($status.fetchStatus), expected $ExpectedStatus."
         }
     } while ($true)
+    $accrual = Invoke-RestMethod "$api/api/v1/accruals/$($scan.accrualId)" -Headers $Headers
+    if ($accrual.type -cne 'Expense' -or $accrual.currency -ne 'RUB' -or $accrual.amount -ne 349.93) {
+        throw "FD $Number should be a purchase of 349.93 RUB."
+    }
     $calls = Get-ProviderCalls
     if ($status.fetchStatus -ne $ExpectedStatus -or $calls -ne $ExpectedCalls) {
         throw "FD $Number returned $($status.fetchStatus) with $calls provider calls. Expected $ExpectedStatus and $ExpectedCalls."
@@ -61,7 +72,7 @@ function Test-Scan($Headers, $Number, $ExpectedStatus, $ExpectedCalls) {
 if ((Get-ProviderCalls) -ne 0) { throw 'Use a fresh stack with an empty request journal and fresh Redis quotas.' }
 $first = Get-DemoHeaders user@example.com
 $second = Get-DemoHeaders family@example.com
-Test-Scan $first  ($run + 1) Fetched 1
+Test-Scan $first  ($run + 1) Fetched 1 -CheckReplay
 Test-Scan $first  ($run + 2) Fetched 2
 Test-Scan $first  ($run + 3) Pending 2
 Test-Scan $second ($run + 4) Fetched 3

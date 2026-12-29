@@ -26,6 +26,9 @@ export function useUpdateProfile() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: (input: ProfileUpdateInput) => profileApi.update(input),
-    onSuccess: (profile: Profile) => queryClient.setQueryData(profileKey, profile),
+    onSuccess: (profile: Profile) => {
+      queryClient.setQueryData(profileKey, profile)
+      return queryClient.invalidateQueries({ queryKey: ['budgets', 'progress'] })
+    },
   })
 }

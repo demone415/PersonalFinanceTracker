@@ -35,7 +35,7 @@ Full-stack приложение для учёта личных финансов 
 - **Wolverine + RabbitMQ** — асинхронная шина сообщений (Outbox/Inbox)
 - **FusionCache + Redis** — кэширование агрегатов, backplane, счётчики rate-limit
 - **MinIO (S3)** — приватное объектное хранилище файлов (`finance-files`)
-- **Refit + Polly** — HTTP-клиент к ProverkaCheka с retry/circuit-breaker
+- **Refit + Polly** — HTTP-клиент к ProverkaCheka с тайм-аутом и circuit breaker. Повторами управляет очередь с проверкой квоты перед каждой отправкой.
 - **ClosedXML** — парсинг `.xlsx`-выгрузки ФНС
 - **Serilog** — логирование; **OpenTelemetry → Prometheus** — метрики
 - **xUnit + Moq + Testcontainers** — unit и integration тесты
@@ -169,7 +169,8 @@ docker @mock up -d --wait wiremock
 ./scripts/test-receipt-queue.ps1
 ```
 
-Скрипт создаёт пять операций через API для двух пользователей. Три чека должны загрузиться.
+Скрипт создаёт пять операций через API для двух пользователей. Он повторяет первый запрос с тем же
+`Idempotency-Key`, проверяет совпадение идентификаторов и учитывает каждую покупку как расход. Три чека должны загрузиться.
 Для двух оставшихся он проверяет перенос в БД, ноль попыток и отсутствие лишних HTTP-запросов.
 Перезапуск WireMock очищает только его журнал. Счётчики остаются в Redis до полуночи UTC.
 Для повторного прогона на пустых данных `docker @mock down -v` удалит **все тома тестового

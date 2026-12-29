@@ -26,13 +26,13 @@ public sealed record QrCodeData(
     /// <summary>Total in kopecks — how a <see cref="Domain.Entities.Receipt"/> stores the amount.</summary>
     public long SumInKopecks => (long)Math.Round(Sum * 100m, MidpointRounding.AwayFromZero);
 
-    /// <summary>Maps the QR <c>n</c> field onto the domain operation type, when recognised.</summary>
+    /// <summary>Maps the cash register's QR <c>n</c> field to the buyer's operation type.</summary>
     public AccrualType? AccrualType => OperationType switch
     {
-        1 => Domain.Enums.AccrualType.Income,
-        2 => Domain.Enums.AccrualType.ReturnIncome,
-        3 => Domain.Enums.AccrualType.Expense,
-        4 => Domain.Enums.AccrualType.ReturnExpense,
+        1 => Domain.Enums.AccrualType.Expense,
+        2 => Domain.Enums.AccrualType.ReturnExpense,
+        3 => Domain.Enums.AccrualType.Income,
+        4 => Domain.Enums.AccrualType.ReturnIncome,
         _ => null,
     };
 }

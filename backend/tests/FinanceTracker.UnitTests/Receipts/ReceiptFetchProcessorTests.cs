@@ -3,7 +3,13 @@ using FinanceTracker.Application.Features.Receipts;
 using FinanceTracker.Domain.Entities;
 using FinanceTracker.Domain.Enums;
 using FinanceTracker.Infrastructure.Persistence;
+using FinanceTracker.Infrastructure.ExternalProviders.ProverkaChecka;
+using System.Net;
+using System.Net.Sockets;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Configuration;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.Http;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -36,7 +42,7 @@ public class ReceiptFetchProcessorTests
         public Mock<IReceiptFeatureGate> FeatureGate { get; } = new();
         public ReceiptFetchProcessor Processor { get; }
 
-        public Harness(string dbName)
+        public Harness(string dbName, IReceiptProvider? provider = null)
         {
             var options = new DbContextOptionsBuilder<AppDbContext>()
                 .UseInMemoryDatabase(dbName)
@@ -48,7 +54,7 @@ public class ReceiptFetchProcessorTests
             Processor = new ReceiptFetchProcessor(
                 Db,
                 new UnitOfWork(Db),
-                Provider.Object,
+                provider ?? Provider.Object,
                 RateLimiter.Object,
                 DeadLetters.Object,
                 FeatureGate.Object,
@@ -90,6 +96,115 @@ public class ReceiptFetchProcessorTests
             new ReceiptData("Org", "Addr", "7700000000", "Cashier", 1, "42",
                 34_993, TaxationType.Usn, 100, "fn", "fp", []),
             "{\"json\":true}");
+
+    [Theory]
+    [InlineData(RateLimitDecision.Allowed, ReceiptFetchProcessingStatus.Rescheduled, 1, 1)]
+    [InlineData(RateLimitDecision.GlobalQuotaExceeded, ReceiptFetchProcessingStatus.Deferred, 0, 0)]
+    [InlineData(RateLimitDecision.UserQuotaExceeded, ReceiptFetchProcessingStatus.Deferred, 0, 0)]
+    [InlineData(RateLimitDecision.LimiterUnavailable, ReceiptFetchProcessingStatus.Paused, 0, 0)]
+    public async Task ProviderHttp503_OnlySendsAfterQuotaApproval(
+        RateLimitDecision decision, ReceiptFetchProcessingStatus expected, int sends, int attempts)
+    {
+        var handler = new CountingHandler();
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ReceiptProvider:Token"] = "test-token",
+            ["ReceiptProvider:BaseUrl"] = "http://localhost/",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddReceiptProvider(config);
+        services.ConfigureAll<HttpClientFactoryOptions>(options =>
+            options.HttpMessageHandlerBuilderActions.Add(builder => builder.PrimaryHandler = handler));
+        using var container = services.BuildServiceProvider();
+        using var scope = container.CreateScope();
+        var h = new Harness($"{nameof(ProviderHttp503_OnlySendsAfterQuotaApproval)}-{decision}",
+            scope.ServiceProvider.GetRequiredService<IReceiptProvider>());
+        var receipt = h.SeedPending();
+        h.RateLimiter.Setup(r => r.TryAcquireAsync(UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(decision);
+
+        var result = await h.Processor.ProcessAsync(receipt.Id);
+
+        Assert.Equal(expected, result.Status);
+        Assert.Equal(sends, handler.Sends);
+        Assert.Equal(attempts, h.Reload(receipt.Id).FetchAttempts);
+        if (decision == RateLimitDecision.Allowed)
+            Assert.Equal(TimeSpan.FromHours(6), result.RetryDelay);
+        h.RateLimiter.Verify(r => r.TryAcquireAsync(UserId, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    private sealed class CountingHandler : HttpMessageHandler
+    {
+        public int Sends { get; private set; }
+
+        protected override Task<HttpResponseMessage> SendAsync(
+            HttpRequestMessage request, CancellationToken cancellationToken)
+        {
+            Assert.Equal(HttpMethod.Post, request.Method);
+            Sends++;
+            return Task.FromResult(new HttpResponseMessage(System.Net.HttpStatusCode.ServiceUnavailable));
+        }
+    }
+
+    [Theory]
+    [InlineData(307)]
+    [InlineData(308)]
+    public async Task ProviderRedirect_DoesNotSendAnotherPost(int statusCode)
+    {
+        using var socket = new TcpListener(IPAddress.Loopback, 0);
+        socket.Start();
+        var port = ((IPEndPoint)socket.LocalEndpoint).Port;
+        using var listener = new HttpListener();
+        listener.Prefixes.Add($"http://127.0.0.1:{port}/");
+        socket.Stop();
+        listener.Start();
+        using var stop = new CancellationTokenSource();
+        var requests = 0;
+        var server = Task.Run(async () =>
+        {
+            try
+            {
+                while (true)
+                {
+                    var context = await listener.GetContextAsync().WaitAsync(stop.Token);
+                    Interlocked.Increment(ref requests);
+                    context.Response.StatusCode = statusCode;
+                    context.Response.RedirectLocation = $"http://127.0.0.1:{port}/redirect";
+                    context.Response.Close();
+                }
+            }
+            catch (OperationCanceledException) { }
+        });
+
+        var config = new ConfigurationBuilder().AddInMemoryCollection(new Dictionary<string, string?>
+        {
+            ["ReceiptProvider:Token"] = "test-token",
+            ["ReceiptProvider:BaseUrl"] = $"http://127.0.0.1:{port}/",
+        }).Build();
+        var services = new ServiceCollection();
+        services.AddLogging();
+        services.AddReceiptProvider(config);
+        using var container = services.BuildServiceProvider();
+        using var scope = container.CreateScope();
+        var h = new Harness($"{nameof(ProviderRedirect_DoesNotSendAnotherPost)}-{statusCode}",
+            scope.ServiceProvider.GetRequiredService<IReceiptProvider>());
+        var receipt = h.SeedPending();
+        h.AllowQuota();
+
+        try
+        {
+            var result = await h.Processor.ProcessAsync(receipt.Id);
+            Assert.Equal(ReceiptFetchProcessingStatus.Rescheduled, result.Status);
+            Assert.Equal(1, requests);
+            Assert.Equal(1, h.Reload(receipt.Id).FetchAttempts);
+        }
+        finally
+        {
+            stop.Cancel();
+            await server;
+        }
+    }
 
     [Fact]
     public async Task Success_MarksFetched_AndDoesNotDeadLetterOrReschedule()
