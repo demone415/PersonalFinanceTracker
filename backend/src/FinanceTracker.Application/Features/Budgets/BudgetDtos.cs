@@ -39,7 +39,7 @@ public sealed record BudgetProgressDto(
     int Year,
     int Month,
     decimal LimitAmount,
-    decimal SpentAmount,
-    decimal RemainingAmount,
-    double Percentage,
+    decimal? SpentAmount,
+    decimal? RemainingAmount,
+    double? Percentage,
     string Currency);

@@ -35,9 +35,9 @@ export interface BudgetProgress {
   year: number
   month: number
   limitAmount: number
-  spentAmount: number
-  remainingAmount: number
+  spentAmount: number | null
+  remainingAmount: number | null
   /** spent / limit × 100; may exceed 100 on overrun. */
-  percentage: number
+  percentage: number | null
   currency: string
 }

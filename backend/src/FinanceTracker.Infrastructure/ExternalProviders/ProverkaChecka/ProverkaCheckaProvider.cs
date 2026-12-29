@@ -13,7 +13,8 @@ namespace FinanceTracker.Infrastructure.ExternalProviders.ProverkaChecka;
 /// client. Sends request method 2 (raw QR), classifies the response <c>code</c>
 /// into a <see cref="ReceiptFetchOutcome"/>, and maps <c>data.json</c> to a
 /// provider-agnostic <see cref="ReceiptData"/> (manual mapping, T4.1.4).
-/// Transport resilience (retry + circuit breaker) is applied to the HttpClient.
+/// Transport resilience (circuit breaker and timeout) is applied to the HttpClient;
+/// retries are scheduled by the receipt processor after acquiring quota again.
 /// </summary>
 internal sealed class ProverkaCheckaProvider(
     IProverkaCheckaApi api,

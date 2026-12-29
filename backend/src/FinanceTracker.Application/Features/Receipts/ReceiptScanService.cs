@@ -43,6 +43,12 @@ public sealed class ReceiptScanService(
             throw new FormatException("Invalid receipt QR string.");
         }
 
+        var baseCurrency = await db.UserProfiles.Where(p => p.Id == userId)
+            .Select(p => p.Currency).FirstOrDefaultAsync(cancellationToken) ?? "RUB";
+        if (request.ExchangeRate is <= 0m ||
+            (!string.Equals(baseCurrency, "RUB", StringComparison.OrdinalIgnoreCase) && request.ExchangeRate is null))
+            throw new ValidationException($"A positive exchange rate from RUB to {baseCurrency} is required.");
+
         var receipt = Receipt.CreateForQrScan(
             userId, qr.SumInKopecks, qr.Timestamp, qr.Raw,
             fd: qr.FiscalDocumentNumber, fn: qr.FiscalDriveNumber, fpd: qr.FiscalSign);
@@ -52,7 +58,8 @@ public sealed class ReceiptScanService(
             qr.Sum,
             qr.Timestamp,
             qr.AccrualType ?? AccrualType.Expense,
-            description: Accrual.PendingReceiptDescription);
+            description: Accrual.PendingReceiptDescription,
+            exchangeRate: string.Equals(baseCurrency, "RUB", StringComparison.OrdinalIgnoreCase) ? null : request.ExchangeRate);
         accrual.SetReceipt(receipt.Id);
 
         db.Receipts.Add(receipt);

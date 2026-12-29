@@ -25,7 +25,7 @@ public class QrCodeParserTests
         Assert.Equal(46534, data.FiscalDocumentNumber);
         Assert.Equal("1273019065", data.FiscalSign);
         Assert.Equal(1, data.OperationType);
-        Assert.Equal(AccrualType.Income, data.AccrualType);
+        Assert.Equal(AccrualType.Expense, data.AccrualType);
         Assert.Equal(new DateTimeOffset(2020, 9, 24, 18, 37, 0, TimeSpan.Zero), data.Timestamp);
         Assert.Equal(ValidQr, data.Raw);
     }
@@ -38,7 +38,26 @@ public class QrCodeParserTests
 
         Assert.True(ok);
         Assert.Equal(45, data!.Timestamp.Second);
-        Assert.Equal(AccrualType.Expense, data.AccrualType);
+        Assert.Equal(AccrualType.Income, data.AccrualType);
+    }
+
+    [Theory]
+    [InlineData(1, AccrualType.Expense, -1)]
+    [InlineData(2, AccrualType.ReturnExpense, 1)]
+    [InlineData(3, AccrualType.Income, 1)]
+    [InlineData(4, AccrualType.ReturnIncome, -1)]
+    public void Parse_OperationType_UsesBuyerPerspective(int operation, AccrualType expectedType, int expectedSign)
+    {
+        var data = QrCodeParser.Parse($"t=20200924T1837&s=10.00&fn=1&i=2&fp=3&n={operation}");
+
+        Assert.Equal(expectedType, data.AccrualType);
+        var balanceChange = data.AccrualType switch
+        {
+            AccrualType.Income or AccrualType.ReturnExpense => data.Sum,
+            AccrualType.Expense or AccrualType.ReturnIncome => -data.Sum,
+            _ => throw new InvalidOperationException("Unexpected accrual type."),
+        };
+        Assert.Equal(expectedSign * 10m, balanceChange);
     }
 
     [Theory]

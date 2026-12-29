@@ -1,7 +1,7 @@
 namespace FinanceTracker.Application.Features.Receipts;
 
 /// <summary>Body of <c>POST /api/v1/accruals/scan-qr</c>: the raw receipt QR string.</summary>
-public sealed record ScanQrRequest(string QrRaw);
+public sealed record ScanQrRequest(string QrRaw, decimal? ExchangeRate = null);
 
 /// <summary>Result of accepting a QR scan: the created accrual/receipt and initial status.</summary>
 public sealed record ScanQrResponse(Guid AccrualId, Guid ReceiptId, string FetchStatus);

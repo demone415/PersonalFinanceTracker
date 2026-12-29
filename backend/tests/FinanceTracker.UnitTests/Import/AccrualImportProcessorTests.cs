@@ -1,12 +1,15 @@
 using System.Text;
 using System.Text.Json;
 using FinanceTracker.Application.Common.Interfaces;
+using FinanceTracker.Application.Features.Accruals;
 using FinanceTracker.Application.Features.Import;
+using FinanceTracker.Application.Features.Receipts;
 using FinanceTracker.Domain.Entities;
 using FinanceTracker.Domain.Enums;
 using FinanceTracker.Infrastructure.Persistence;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging.Abstractions;
+using Moq;
 
 namespace FinanceTracker.UnitTests.Import;
 
@@ -150,6 +153,53 @@ public class AccrualImportProcessorTests
         Assert.Equal(2, summary.ReceiptsImported);
         Assert.Equal(0, summary.ReceiptsSkippedDuplicate);
         Assert.Equal(2, summary.ReceiptsTotal);
+    }
+
+    [Fact]
+    public async Task Import_Delete_Reimport_ImportsAgain()
+    {
+        var h = new Harness(nameof(Import_Delete_Reimport_ImportsAgain));
+        h.ParseResult = () => [MakeReceipt("39", "2540167061", Now, 100m)];
+        var first = h.SeedTask(Owner);
+        await h.Processor().ProcessAsync(first.Id, SourceKey);
+        var accrualId = h.Db.Accruals.IgnoreQueryFilters().Single().Id;
+        var user = new StubCurrentUser(Owner, false);
+        var cache = new Mock<IDashboardCache>();
+        var service = new AccrualService(h.Db, new UnitOfWork(h.Db), user,
+            cache.Object, NullLogger<AccrualService>.Instance);
+        await service.DeleteAsync(accrualId);
+        var second = h.SeedTask(Owner);
+        await h.Processor().ProcessAsync(second.Id, SourceKey);
+        var summary = h.ReadSummary(h.Reload(second.Id).ResultObjectKey);
+        Assert.Equal(1, summary.ReceiptsImported);
+        Assert.Equal(0, summary.ReceiptsSkippedDuplicate);
+        Assert.Single(h.Db.Receipts.IgnoreQueryFilters());
+        cache.Verify(c => c.InvalidateAsync(Owner, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task DeletePending_QueuedProcessorDoesNotSpendQuotaOrCallProvider()
+    {
+        var h = new Harness(nameof(DeletePending_QueuedProcessorDoesNotSpendQuotaOrCallProvider));
+        var receipt = Receipt.CreateForQrScan(Owner, 100, Now, "qr");
+        var accrual = new Accrual(Owner, 1m, Now, AccrualType.Expense);
+        accrual.SetReceipt(receipt.Id);
+        h.Db.Receipts.Add(receipt);
+        h.Db.Accruals.Add(accrual);
+        await h.Db.SaveChangesAsync();
+        var service = new AccrualService(h.Db, new UnitOfWork(h.Db), new StubCurrentUser(Owner, false),
+            Mock.Of<IDashboardCache>(), NullLogger<AccrualService>.Instance);
+        await service.DeleteAsync(accrual.Id);
+        var provider = new Mock<IReceiptProvider>();
+        var limiter = new Mock<IReceiptRateLimiter>();
+        var processor = new ReceiptFetchProcessor(h.Db, new UnitOfWork(h.Db), provider.Object,
+            limiter.Object, Mock.Of<IReceiptDeadLetterQueue>(),
+            Mock.Of<IReceiptFeatureGate>(g => g.IsScanningEnabled), TimeProvider.System,
+            NullLogger<ReceiptFetchProcessor>.Instance);
+        var result = await processor.ProcessAsync(receipt.Id);
+        Assert.Equal(ReceiptFetchProcessingStatus.Skipped, result.Status);
+        provider.Verify(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        limiter.Verify(l => l.TryAcquireAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

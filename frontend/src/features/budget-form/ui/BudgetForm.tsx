@@ -1,5 +1,6 @@
 import { Controller, useForm } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
+import { useProfile } from '@/entities/profile'
 import { useCategories } from '@/entities/category'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
@@ -35,6 +36,8 @@ export function BudgetForm({
   onCancel,
 }: Props) {
   const { data: categories } = useCategories()
+  const { data: profile } = useProfile()
+  const baseCurrency = profile?.currency ?? ''
   const now = new Date()
   const isEdit = mode === 'edit'
 
@@ -49,15 +52,15 @@ export function BudgetForm({
       categoryId: '',
       year: now.getFullYear(),
       month: now.getMonth() + 1,
-      currency: 'RUB',
       ...defaultValues,
+      currency: baseCurrency,
     },
   })
 
   const yearOptions = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+    <form onSubmit={handleSubmit((values) => onSubmit({ ...values, currency: baseCurrency }))} className="space-y-4" noValidate>
       {/* Category */}
       <div className="space-y-1">
         <Label>Категория *</Label>
@@ -159,7 +162,7 @@ export function BudgetForm({
         {/* Currency */}
         <div className="space-y-1">
           <Label>Валюта *</Label>
-          <Input maxLength={3} placeholder="RUB" {...register('currency')} />
+          <Input value={baseCurrency} readOnly />
           {errors.currency && (
             <p className="text-xs text-destructive">{errors.currency.message}</p>
           )}
@@ -172,7 +175,7 @@ export function BudgetForm({
         <Button type="button" variant="outline" onClick={onCancel}>
           Отмена
         </Button>
-        <Button type="submit" disabled={submitting}>
+        <Button type="submit" disabled={submitting || !profile}>
           {submitting ? 'Сохранение…' : submitLabel}
         </Button>
       </div>

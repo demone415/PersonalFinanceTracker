@@ -94,6 +94,14 @@ app.UseAuthorization();
 
 app.UseRateLimiter();
 
+// MVC consumes the body during model binding; preserve it for idempotency fingerprints.
+app.Use(async (context, next) =>
+{
+    if (context.Request.Headers.ContainsKey("Idempotency-Key") && !context.Request.HasFormContentType)
+        context.Request.EnableBuffering();
+    await next();
+});
+
 // API docs are a developer tool and are not exposed in production
 // (in prod nginx is the only public service — see ARCHITECTURE.md §11.5).
 if (app.Environment.IsDevelopment())

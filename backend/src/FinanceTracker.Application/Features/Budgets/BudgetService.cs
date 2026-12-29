@@ -68,6 +68,8 @@ public sealed class BudgetService(
         var userId = currentUser.UserId
             ?? throw new ForbiddenAccessException("Authentication is required to create a budget.");
 
+        await EnsureBaseCurrencyAsync(userId, request.Currency, cancellationToken);
+
         // The category must exist and be visible to the caller (filter applies).
         var categoryExists = await db.Categories
             .AnyAsync(c => c.Id == request.CategoryId, cancellationToken);
@@ -99,6 +101,7 @@ public sealed class BudgetService(
         Guid id, UpdateBudgetRequest request, CancellationToken cancellationToken = default)
     {
         var budget = await LoadOwnedAsync(id, cancellationToken);
+        await EnsureBaseCurrencyAsync(budget.UserId, request.Currency, cancellationToken);
         budget.Update(request.LimitAmount, request.Currency);
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
@@ -123,6 +126,7 @@ public sealed class BudgetService(
         var userId = currentUser.UserId
             ?? throw new ForbiddenAccessException("Authentication is required to view budget progress.");
         var (y, m) = Normalize(year, month);
+        var baseCurrency = await GetBaseCurrencyAsync(userId, cancellationToken);
 
         // Scope to the caller explicitly: this endpoint reports "my" progress, and
         // an admin bypasses the global filter — without this both the budgets and
@@ -171,6 +175,9 @@ public sealed class BudgetService(
         return budgets
             .Select(b =>
             {
+                if (!string.Equals(b.Currency, baseCurrency, StringComparison.OrdinalIgnoreCase))
+                    return new BudgetProgressDto(b.Id, b.CategoryId, b.CategoryName, b.Color, b.Icon,
+                        b.Year, b.Month, b.LimitAmount, null, null, null, b.Currency);
                 var spent = spentByCategory.TryGetValue(b.CategoryId, out var s) ? s : 0m;
                 var percentage = b.LimitAmount > 0m
                     ? (double)Math.Round(spent / b.LimitAmount * 100m, 1)
@@ -191,6 +198,17 @@ public sealed class BudgetService(
             })
             .OrderByDescending(p => p.Percentage)
             .ToList();
+    }
+
+    private async Task<string> GetBaseCurrencyAsync(Guid ownerId, CancellationToken cancellationToken) =>
+        await db.UserProfiles.Where(p => p.Id == ownerId).Select(p => p.Currency)
+            .FirstOrDefaultAsync(cancellationToken) ?? "RUB";
+
+    private async Task EnsureBaseCurrencyAsync(Guid ownerId, string currency, CancellationToken cancellationToken)
+    {
+        var baseCurrency = await GetBaseCurrencyAsync(ownerId, cancellationToken);
+        if (!string.Equals(currency, baseCurrency, StringComparison.OrdinalIgnoreCase))
+            throw new ValidationException($"Budget currency must match the owner's base currency ({baseCurrency}).");
     }
 
     private async Task<MonthlyBudget> LoadOwnedAsync(Guid id, CancellationToken cancellationToken)

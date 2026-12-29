@@ -88,10 +88,10 @@ export const accrualApi = {
   remove: (id: string) => http<void>(`/api/v1/accruals/${id}`, { method: 'DELETE' }),
 
   /** Submit a scanned QR string → creates an accrual + queues the receipt fetch. */
-  scanQr: (qrRaw: string) =>
+  scanQr: (input: { qrRaw: string; exchangeRate?: number }) =>
     http<ScanQrResult>('/api/v1/accruals/scan-qr', {
       method: 'POST',
-      body: JSON.stringify({ qrRaw }),
+      body: JSON.stringify(input),
     }),
 
   /** Poll the async receipt-fetch progress for an accrual. */

@@ -14,6 +14,7 @@ export function useBudgetProgress(year?: number, month?: number) {
 
 /** Recomputes the derived progress fields after a limit change (mirrors the backend). */
 function applyLimit(b: BudgetProgress, input: BudgetUpdateInput): BudgetProgress {
+  if (b.spentAmount === null) return { ...b, limitAmount: input.limitAmount, currency: input.currency }
   const percentage =
     input.limitAmount > 0 ? Math.round((b.spentAmount / input.limitAmount) * 1000) / 10 : 0
   return {

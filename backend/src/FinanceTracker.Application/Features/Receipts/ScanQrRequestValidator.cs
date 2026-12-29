@@ -10,6 +10,7 @@ public sealed class ScanQrRequestValidator : AbstractValidator<ScanQrRequest>
 {
     public ScanQrRequestValidator()
     {
+        RuleFor(x => x.ExchangeRate).GreaterThan(0).When(x => x.ExchangeRate.HasValue);
         RuleFor(x => x.QrRaw)
             .NotEmpty().WithMessage("QR payload is required.")
             .MaximumLength(512)

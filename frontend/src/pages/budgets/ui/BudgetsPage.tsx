@@ -8,7 +8,7 @@ import {
   type BudgetProgress,
 } from '@/entities/budget'
 import { BudgetForm, type BudgetFormValues } from '@/features/budget-form'
-import { useBaseCurrency } from '@/entities/profile'
+import { useProfile } from '@/entities/profile'
 import { Button } from '@/shared/ui/button'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { LucideIcon } from '@/shared/ui/lucide-icon'
@@ -29,7 +29,8 @@ function barColor(pct: number): string {
 
 export function BudgetsPage() {
   const { data: budgets, isPending } = useBudgetProgress(CURRENT_YEAR, CURRENT_MONTH)
-  const base = useBaseCurrency()
+  const { data: profile, isPending: loadingProfile, isError: profileError } = useProfile()
+  const base = profile?.currency ?? ''
   const createMutation = useCreateBudget()
   const updateMutation = useUpdateBudget()
   const deleteMutation = useDeleteBudget()
@@ -77,7 +78,7 @@ export function BudgetsPage() {
             ← На главную
           </Link>
         </div>
-        {editing === null && (
+        {editing === null && profile && (
           <Button onClick={() => { setError(null); setEditing('new') }}>Добавить</Button>
         )}
       </header>
@@ -96,8 +97,8 @@ export function BudgetsPage() {
                     categoryId: editing.categoryId,
                     year: editing.year,
                     month: editing.month,
-                    limitAmount: editing.limitAmount,
-                    currency: editing.currency,
+                    limitAmount: editing.percentage === null || editing.currency !== base ? undefined : editing.limitAmount,
+                    currency: base,
                   }
             }
             submitting={createMutation.isPending || updateMutation.isPending}
@@ -109,7 +110,9 @@ export function BudgetsPage() {
         </section>
       )}
 
-      {isPending ? (
+      {profileError ? (
+        <p className="text-sm text-destructive">Не удалось загрузить основную валюту. Обновите страницу.</p>
+      ) : isPending || loadingProfile ? (
         <ul className="space-y-3">
           {Array.from({ length: 3 }).map((_, i) => (
             <li key={i}>
@@ -120,8 +123,8 @@ export function BudgetsPage() {
       ) : budgets && budgets.length > 0 ? (
         <ul className="space-y-3">
           {budgets.map((b) => {
-            const pct = Math.max(0, b.percentage)
-            const over = b.percentage > 100
+            const pct = Math.max(0, b.percentage ?? 0)
+            const over = (b.percentage ?? 0) > 100
             return (
               <li key={b.budgetId} className="rounded-lg border bg-card p-4">
                 <div className="flex items-center justify-between gap-3">
@@ -150,7 +153,7 @@ export function BudgetsPage() {
                       </>
                     ) : (
                       <>
-                        <Button variant="outline" size="sm" onClick={() => openEdit(b)}>
+                        <Button variant="outline" size="sm" disabled={!profile} onClick={() => openEdit(b)}>
                           Изменить
                         </Button>
                         <Button
@@ -165,7 +168,11 @@ export function BudgetsPage() {
                   </div>
                 </div>
 
-                <div className="mt-3 space-y-1.5">
+                {b.currency !== base || b.percentage === null || b.spentAmount === null || b.remainingAmount === null ? (
+                  <p className="mt-3 text-sm text-muted-foreground">
+                    Лимит {formatMoney(b.limitAmount, b.currency)} задан в прежней валюте. Измените бюджет и укажите новый лимит в {base}.
+                  </p>
+                ) : <div className="mt-3 space-y-1.5">
                   <div className="h-2.5 w-full overflow-hidden rounded-full bg-muted">
                     <div
                       className={`h-full rounded-full transition-all ${barColor(b.percentage)}`}
@@ -174,7 +181,7 @@ export function BudgetsPage() {
                   </div>
                   <div className="flex items-center justify-between text-sm">
                     <span className={over ? 'font-medium text-destructive' : 'text-muted-foreground'}>
-                      {formatMoney(b.spentAmount, base)} из {formatMoney(b.limitAmount, base)}
+                      {formatMoney(b.spentAmount, b.currency)} из {formatMoney(b.limitAmount, b.currency)}
                     </span>
                     <span className={over ? 'font-medium text-destructive' : 'text-muted-foreground'}>
                       {b.percentage.toLocaleString('ru-RU', { maximumFractionDigits: 1 })}%
@@ -183,7 +190,7 @@ export function BudgetsPage() {
                         : ` · осталось ${formatMoney(b.remainingAmount, base)}`}
                     </span>
                   </div>
-                </div>
+                </div>}
               </li>
             )
           })}

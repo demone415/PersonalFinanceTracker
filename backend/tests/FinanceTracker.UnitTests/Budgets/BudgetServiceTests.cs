@@ -88,18 +88,18 @@ public class BudgetServiceTests
     }
 
     [Fact]
-    public async Task Update_ChangesLimitAndCurrency()
+    public async Task Update_ChangesLimitInBaseCurrency()
     {
-        const string db = nameof(Update_ChangesLimitAndCurrency);
+        const string db = nameof(Update_ChangesLimitInBaseCurrency);
         SeedCategory(db);
 
         using var ctx = NewContext(new StubCurrentUser(User, IsAdmin: false), db);
         var created = await ServiceFor(ctx).CreateAsync(NewRequest());
 
-        var updated = await ServiceFor(ctx).UpdateAsync(created.Id, new UpdateBudgetRequest(25_000m, "USD"));
+        var updated = await ServiceFor(ctx).UpdateAsync(created.Id, new UpdateBudgetRequest(25_000m, "RUB"));
 
         Assert.Equal(25_000m, updated.LimitAmount);
-        Assert.Equal("USD", updated.Currency);
+        Assert.Equal("RUB", updated.Currency);
         Assert.Equal(Groceries, updated.CategoryId); // category is immutable
     }
 

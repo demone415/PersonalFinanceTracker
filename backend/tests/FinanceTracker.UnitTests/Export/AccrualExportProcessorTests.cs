@@ -143,6 +143,34 @@ public class AccrualExportProcessorTests
     }
 
     [Fact]
+    public async Task Export_HidesForeignCategoryName_ButKeepsAccrual()
+    {
+        var h = new Harness(nameof(Export_HidesForeignCategoryName_ButKeepsAccrual));
+        var foreign = new Category(Other, "foreign secret", "icon", "#123456");
+        var own = new Category(Owner, "own category", "icon", "#123456");
+        var shared = Category.CreateSystem(Guid.NewGuid(), "shared category", "icon", "#123456");
+        h.Db.Categories.AddRange(foreign, own, shared);
+        h.Db.Accruals.AddRange(
+            new Accrual(Owner, 100m, Now, AccrualType.Expense, categoryId: foreign.Id, description: "legacy row"),
+            new Accrual(Owner, 200m, Now, AccrualType.Expense, categoryId: own.Id, description: "own row"),
+            new Accrual(Owner, 300m, Now, AccrualType.Expense, categoryId: shared.Id, description: "shared row"));
+        await h.Db.SaveChangesAsync();
+        var task = h.SeedTask(Owner);
+        h.Db.ChangeTracker.Clear();
+
+        var result = await h.Processor.ProcessAsync(task.Id, new AccrualExportFilter());
+
+        Assert.Equal(AccrualExportOutcome.Completed, result.Status);
+        var lines = h.DataLines(task.ResultObjectKey);
+        Assert.Equal(3, lines.Length);
+        var legacy = Assert.Single(lines, line => line.Contains("legacy row"));
+        Assert.DoesNotContain("foreign secret", legacy);
+        Assert.Equal(string.Empty, legacy.Split(',')[6]);
+        Assert.Contains(lines, line => line.Contains("own category"));
+        Assert.Contains(lines, line => line.Contains("shared category"));
+    }
+
+    [Fact]
     public async Task OnlyTheOwnersAccruals_AreExported()
     {
         var h = new Harness(nameof(OnlyTheOwnersAccruals_AreExported));

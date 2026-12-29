@@ -1,10 +1,6 @@
 namespace FinanceTracker.Domain.Entities;
 
-/// <summary>
-/// Stores completed POST/PUT/DELETE responses so that retries with the same
-/// <c>Idempotency-Key</c> header return the cached result instead of re-executing
-/// (ARCHITECTURE.md §4 — Idempotency pattern).
-/// </summary>
+/// <summary>A reservation and, once completed, the response to an idempotent request.</summary>
 public class IdempotencyRecord
 {
     public Guid Id { get; private set; }
@@ -12,29 +8,33 @@ public class IdempotencyRecord
     public Guid UserId { get; private set; }
     public string RequestMethod { get; private set; } = null!;
     public string RequestPath { get; private set; } = null!;
+    public string RequestFingerprint { get; private set; } = null!;
     public int StatusCode { get; private set; }
-    public string ResponseBody { get; private set; } = null!;
+    public string ResponseBody { get; private set; } = string.Empty;
+    public string? ResponseLocation { get; private set; }
+    public bool Completed { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset ExpiresAt { get; private set; }
 
     private IdempotencyRecord() { }
 
-    public IdempotencyRecord(
-        string key,
-        Guid userId,
-        string requestMethod,
-        string requestPath,
-        int statusCode,
-        string responseBody)
+    public IdempotencyRecord(string key, Guid userId, string requestMethod, string requestPath, string requestFingerprint)
     {
         Id = Guid.CreateVersion7();
         Key = key;
         UserId = userId;
         RequestMethod = requestMethod;
         RequestPath = requestPath;
+        RequestFingerprint = requestFingerprint;
+        CreatedAt = DateTimeOffset.UtcNow;
+        ExpiresAt = CreatedAt.AddHours(24);
+    }
+
+    public void Complete(int statusCode, string responseBody, string? location)
+    {
         StatusCode = statusCode;
         ResponseBody = responseBody;
-        CreatedAt = DateTimeOffset.UtcNow;
-        ExpiresAt = DateTimeOffset.UtcNow.AddHours(24);
+        ResponseLocation = location;
+        Completed = true;
     }
 }
