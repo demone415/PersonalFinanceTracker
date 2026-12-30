@@ -33,6 +33,9 @@ function Get-DemoHeaders($Email) {
 }
 
 function Test-Scan($Headers, $Number, $ExpectedStatus, $ExpectedCalls, [switch]$CheckReplay) {
+    # Prime the cache before writing. Both deferred and fetched purchases count immediately.
+    $summaryUrl = "$api/api/v1/dashboard/summary?year=2026&month=12"
+    $before = Invoke-RestMethod $summaryUrl -Headers $Headers
     $qr = "t=20261225T1815&s=349.93&fn=9900000000000001&i=$Number&fp=987654321&n=1"
     $body = @{ qrRaw = $qr } | ConvertTo-Json
     $scanHeaders = $Headers + @{ 'Idempotency-Key' = [guid]::NewGuid().ToString() }
@@ -61,6 +64,12 @@ function Test-Scan($Headers, $Number, $ExpectedStatus, $ExpectedCalls, [switch]$
     $accrual = Invoke-RestMethod "$api/api/v1/accruals/$($scan.accrualId)" -Headers $Headers
     if ($accrual.type -cne 'Expense' -or $accrual.currency -ne 'RUB' -or $accrual.amount -ne 349.93) {
         throw "FD $Number should be a purchase of 349.93 RUB."
+    }
+    $after = Invoke-RestMethod $summaryUrl -Headers $Headers
+    # Invoke-RestMethod parses JSON numbers as doubles. Compare the change in kopecks.
+    $delta = [Math]::Round(($after.monthExpense - $before.monthExpense) * 100)
+    if ($delta -ne 34993) {
+        throw "FD $Number changed dashboard expenses by $delta kopecks, expected 34993."
     }
     $calls = Get-ProviderCalls
     if ($status.fetchStatus -ne $ExpectedStatus -or $calls -ne $ExpectedCalls) {

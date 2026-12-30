@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261229181246_HardenIdempotency";
+    public override string LastMigrationId => "20261230080455_PersistJobDispatchAndReceiptTiming";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -126,6 +126,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<DateTimeOffset>("CreatedAt")
                     .HasColumnType("timestamp with time zone");
 
+                b.Property<string>("DispatchPayload")
+                    .HasColumnType("text");
+
                 b.Property<string>("Error")
                     .HasMaxLength(1000)
                     .HasColumnType("character varying(1000)");
@@ -148,6 +151,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasColumnType("uuid");
 
                 b.HasKey("Id");
+
+                b.HasIndex("CreatedAt")
+                    .HasFilter("\"DispatchPayload\" IS NOT NULL");
 
                 b.HasIndex("UserId", "CreatedAt");
 
@@ -462,6 +468,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
 
                 b.Property<int>("FetchStatus")
                     .HasColumnType("integer");
+
+                b.Property<DateTimeOffset?>("FirstFetchAttemptAt")
+                    .HasColumnType("timestamp with time zone");
 
                 b.Property<string>("INN")
                     .HasMaxLength(12)

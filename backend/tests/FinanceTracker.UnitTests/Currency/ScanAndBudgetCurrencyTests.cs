@@ -5,7 +5,9 @@ using FinanceTracker.Application.Features.Receipts;
 using FinanceTracker.Domain.Entities;
 using FinanceTracker.Domain.Enums;
 using FinanceTracker.Infrastructure.Persistence;
+using FinanceTracker.Infrastructure.Caching;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -26,11 +28,45 @@ public class ScanAndBudgetCurrencyTests
         await new UnitOfWork(db).SaveChangesAsync();
         return db;
     }
-    private static ReceiptScanService ScanService(AppDbContext db, Mock<IMessagePublisher> publisher)
+    private static ReceiptScanService ScanService(AppDbContext db, Mock<IMessagePublisher> publisher, IDashboardCache? cache = null)
     {
         var gate = new Mock<IReceiptFeatureGate>();
         gate.SetupGet(x => x.IsScanningEnabled).Returns(true);
-        return new(db, new UnitOfWork(db), db.CurrentUser, publisher.Object, gate.Object, NullLogger<ReceiptScanService>.Instance);
+        return new(db, new UnitOfWork(db), db.CurrentUser, publisher.Object, gate.Object, cache ?? Mock.Of<IDashboardCache>(), NullLogger<ReceiptScanService>.Instance);
+    }
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Scan_InvalidatesOwnerAfterCommit_AndPublishesEvenIfCacheFails(bool failCache)
+    {
+        using var db = await ContextAsync("RUB");
+        var publisher = new Mock<IMessagePublisher>();
+        var cache = new Mock<IDashboardCache>();
+        cache.Setup(x => x.InvalidateAsync(User, It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                Assert.Single(db.Accruals.AsNoTracking());
+                return failCache ? Task.FromException(new InvalidOperationException("cache")) : Task.CompletedTask;
+            });
+        await ScanService(db, publisher, cache.Object).ScanAsync(new ScanQrRequest(Qr));
+        cache.Verify(x => x.InvalidateAsync(User, It.IsAny<CancellationToken>()), Times.Once);
+        publisher.Verify(x => x.PublishAsync(It.IsAny<ReceiptFetchRequested>(), It.IsAny<CancellationToken>()), Times.Once);
+        Assert.Single(db.Accruals.AsNoTracking());
+    }
+    [Fact]
+    public async Task Scan_RemovesOnlyOwnersCachedDashboard()
+    {
+        using var db = await ContextAsync("RUB");
+        var services = new ServiceCollection();
+        services.AddFusionCache();
+        using var provider = services.BuildServiceProvider();
+        var cache = new FusionCacheDashboardCache(provider.GetRequiredService<ZiggyCreatures.Caching.Fusion.IFusionCache>());
+        var other = Guid.NewGuid();
+        await cache.GetOrSetAsync("owner", User, _ => Task.FromResult(1));
+        await cache.GetOrSetAsync("other", other, _ => Task.FromResult(2));
+        await ScanService(db, new Mock<IMessagePublisher>(), cache).ScanAsync(new ScanQrRequest(Qr));
+        Assert.Equal(3, await cache.GetOrSetAsync("owner", User, _ => Task.FromResult(3)));
+        Assert.Equal(2, await cache.GetOrSetAsync("other", other, _ => Task.FromResult(4)));
     }
     [Fact]
     public async Task ForeignBase_RequiresRateBeforeAnyWritesOrMessage()

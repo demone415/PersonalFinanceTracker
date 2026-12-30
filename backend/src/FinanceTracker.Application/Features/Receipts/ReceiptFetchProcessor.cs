@@ -50,11 +50,13 @@ public sealed class ReceiptFetchProcessor(
     IReceiptRateLimiter rateLimiter,
     IReceiptDeadLetterQueue deadLetters,
     IReceiptFeatureGate featureGate,
+    IDashboardCache dashboardCache,
     TimeProvider timeProvider,
     ILogger<ReceiptFetchProcessor> logger)
 {
     /// <summary>Short back-off applied when the provider says we asked again too soon (code 4).</summary>
     private static readonly TimeSpan RetryTooSoonDelay = TimeSpan.FromMinutes(15);
+    private static readonly TimeSpan MinimumProviderInterval = TimeSpan.FromMinutes(10);
 
     public async Task<ReceiptFetchProcessingResult> ProcessAsync(
         Guid receiptId, CancellationToken cancellationToken = default)
@@ -80,6 +82,22 @@ public sealed class ReceiptFetchProcessor(
             logger.LogDebug("Receipt {ReceiptId} is {Status}; skipping.", receiptId, receipt.FetchStatus);
             return new(ReceiptFetchProcessingStatus.Skipped);
         }
+
+        // Check both the persisted deferral and the absolute retry deadline before spending quota.
+        if (!receipt.HasAttemptsRemaining)
+        {
+            receipt.MarkRetryLimitReached();
+            await unitOfWork.SaveChangesAsync(cancellationToken);
+            return await DeadLetterAsync(receipt, "retry budget exhausted", cancellationToken);
+        }
+
+        var now = timeProvider.GetUtcNow();
+        var due = receipt.NextFetchAt;
+        var retryAt = receipt.GetNextRetryAt();
+        if (retryAt > due || due is null)
+            due = retryAt;
+        if (due is { } next && next > now)
+            return new(ReceiptFetchProcessingStatus.Rescheduled, next - now);
 
         if (string.IsNullOrWhiteSpace(receipt.QrRaw))
         {
@@ -119,6 +137,9 @@ public sealed class ReceiptFetchProcessor(
                 return new(ReceiptFetchProcessingStatus.Deferred, wait);
         }
 
+        // Legacy rows have no recorded first call; use this invocation as a
+        // conservative new origin instead of guessing an earlier timestamp.
+        receipt.StartFetch(timeProvider.GetUtcNow());
         ReceiptFetchResult result;
         try
         {
@@ -156,6 +177,7 @@ public sealed class ReceiptFetchProcessor(
                 ReceiptMapper.Apply(receipt, result.Data, result.RawJson);
                 await RefreshLinkedAccrualAsync(receipt, cancellationToken);
                 await unitOfWork.SaveChangesAsync(cancellationToken);
+                await dashboardCache.InvalidateAfterCommitAsync(receipt.UserId, logger);
                 logger.LogInformation("Receipt {ReceiptId} fetched on attempt {Attempt}.",
                     receiptId, receipt.FetchAttempts);
                 return new(ReceiptFetchProcessingStatus.Completed);
@@ -189,7 +211,7 @@ public sealed class ReceiptFetchProcessor(
     {
         var accrual = await db.Accruals
             .IgnoreQueryFilters()
-            .FirstOrDefaultAsync(a => a.ReceiptId == receipt.Id, cancellationToken);
+            .FirstOrDefaultAsync(a => a.ReceiptId == receipt.Id && a.UserId == receipt.UserId, cancellationToken);
 
         accrual?.ApplyFetchedReceipt(receipt.Organization, receipt.AmountInKopecks / 100m);
     }
@@ -198,8 +220,8 @@ public sealed class ReceiptFetchProcessor(
     private async Task<ReceiptFetchProcessingResult> RescheduleOrDeadLetterAsync(
         Receipt receipt, string reason, CancellationToken cancellationToken)
     {
-        var delay = receipt.GetNextRetryDelay();
-        if (delay is null)
+        var retryAt = receipt.GetNextRetryAt();
+        if (retryAt is null)
         {
             receipt.MarkRetryLimitReached();
             await unitOfWork.SaveChangesAsync(cancellationToken);
@@ -208,12 +230,18 @@ public sealed class ReceiptFetchProcessor(
                 cancellationToken);
         }
 
-        receipt.ScheduleNextAttempt(timeProvider.GetUtcNow() + delay.Value);
+        var now = timeProvider.GetUtcNow();
+        // A delayed job can miss multiple deadlines. Never spend the next quota
+        // slot immediately just to receive code 4 from the provider.
+        var earliest = now + MinimumProviderInterval;
+        var due = retryAt.Value > earliest ? retryAt.Value : earliest;
+        var delay = due - now;
+        receipt.ScheduleNextAttempt(due);
         await unitOfWork.SaveChangesAsync(cancellationToken);
         logger.LogInformation(
             "Receipt {ReceiptId} {Reason}; retry {Attempt}/{Max} scheduled in {Delay}.",
-            receipt.Id, reason, receipt.FetchAttempts, Receipt.MaxFetchAttempts, delay.Value);
-        return new(ReceiptFetchProcessingStatus.Rescheduled, delay.Value);
+            receipt.Id, reason, receipt.FetchAttempts, Receipt.MaxFetchAttempts, delay);
+        return new(ReceiptFetchProcessingStatus.Rescheduled, delay);
     }
 
     private async Task<ReceiptFetchProcessingResult> DeadLetterAsync(

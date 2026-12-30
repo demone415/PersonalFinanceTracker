@@ -17,6 +17,7 @@ public sealed class AccrualImportJob(
     AccrualImportProcessor processor,
     IAccrualImportScheduler scheduler)
 {
+    [TaskExecutionLock]
     public async Task RunAsync(Guid taskId, string sourceObjectKey, CancellationToken cancellationToken)
     {
         var result = await processor.ProcessAsync(taskId, sourceObjectKey, cancellationToken);

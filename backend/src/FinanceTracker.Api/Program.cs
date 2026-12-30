@@ -53,9 +53,8 @@ builder.Services.AddCors(options =>
         .WithOrigins(corsOrigins)
         .AllowAnyHeader()
         .AllowAnyMethod()
-        // Let the SPA read the download filename of streamed job results
-        // (GET /jobs/{id}/result) cross-origin in dev.
-        .WithExposedHeaders("Content-Disposition")));
+        // The SPA reads download names and distinguishes outstanding writes from other conflicts.
+        .WithExposedHeaders("Content-Disposition", "Idempotency-Status")));
 
 // FluentValidation runs via a global action filter (see ValidationFilter).
 // Idempotency-Key deduplication runs via IdempotencyFilter (ARCHITECTURE.md §4).

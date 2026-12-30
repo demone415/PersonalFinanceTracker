@@ -164,11 +164,15 @@ public sealed class IdempotencyFilter : IAsyncActionFilter
 
     private static void Replay(ActionExecutingContext context, IdempotencyRecord record, string fingerprint)
     {
-        if (record.RequestFingerprint != fingerprint || !record.Completed)
+        if (record.RequestFingerprint != fingerprint)
         {
-            context.Result = new ConflictObjectResult(record.Completed
-                ? "Idempotency-Key was used with a different request."
-                : "The original request is still processing or its outcome is unknown.");
+            context.Result = new ConflictObjectResult("Idempotency-Key was used with a different request.");
+            return;
+        }
+        if (!record.Completed)
+        {
+            context.HttpContext.Response.Headers["Idempotency-Status"] = "pending";
+            context.Result = new ConflictObjectResult("The original request is still processing or its outcome is unknown.");
             return;
         }
         if (!string.IsNullOrEmpty(record.ResponseLocation))

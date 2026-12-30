@@ -19,6 +19,7 @@ public sealed class ReceiptScanService(
     ICurrentUserService currentUser,
     IMessagePublisher publisher,
     IReceiptFeatureGate featureGate,
+    IDashboardCache dashboardCache,
     ILogger<ReceiptScanService> logger)
 {
     /// <summary>Stable error code returned when scanning is off (no provider token).</summary>
@@ -65,6 +66,8 @@ public sealed class ReceiptScanService(
         db.Receipts.Add(receipt);
         db.Accruals.Add(accrual);
         await unitOfWork.SaveChangesAsync(cancellationToken);
+
+        await dashboardCache.InvalidateAfterCommitAsync(userId, logger);
 
         // Publish after the commit: the receipt row is the source of truth, so even
         // if this message is lost the dispatcher still picks the receipt up.

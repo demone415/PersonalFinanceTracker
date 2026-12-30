@@ -103,7 +103,7 @@ public sealed class AccrualService(
 
         db.Accruals.Add(accrual);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateDashboardAsync(userId, cancellationToken);
+        await dashboardCache.InvalidateAfterCommitAsync(userId, logger);
 
         return await GetByIdAsync(accrual.Id, cancellationToken);
     }
@@ -133,7 +133,7 @@ public sealed class AccrualService(
         accrual.SetTags(request.Tags ?? []);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateDashboardAsync(accrual.UserId, cancellationToken);
+        await dashboardCache.InvalidateAfterCommitAsync(accrual.UserId, logger);
         return await GetByIdAsync(accrual.Id, cancellationToken);
     }
 
@@ -153,7 +153,7 @@ public sealed class AccrualService(
         if (receipt is not null)
             db.Receipts.Remove(receipt);
         await unitOfWork.SaveChangesAsync(cancellationToken);
-        await InvalidateDashboardAsync(ownerId, cancellationToken);
+        await dashboardCache.InvalidateAfterCommitAsync(ownerId, logger);
     }
 
     // ── Receipt items (T1.4.7) ────────────────────────────────────────────────
@@ -169,7 +169,7 @@ public sealed class AccrualService(
 
         var receipt = await db.Receipts
             .Include(r => r.Items)
-            .FirstOrDefaultAsync(r => r.Id == accrual.ReceiptId.Value, cancellationToken)
+            .FirstOrDefaultAsync(r => r.Id == accrual.ReceiptId.Value && r.UserId == accrual.UserId, cancellationToken)
             ?? throw new NotFoundException(nameof(Receipt), accrual.ReceiptId.Value);
 
         return ToReceiptDto(receipt);
@@ -185,7 +185,7 @@ public sealed class AccrualService(
         {
             var existing = await db.Receipts
                 .Include(r => r.Items)
-                .FirstOrDefaultAsync(r => r.Id == accrual.ReceiptId.Value, cancellationToken)
+                .FirstOrDefaultAsync(r => r.Id == accrual.ReceiptId.Value && r.UserId == accrual.UserId, cancellationToken)
                 ?? throw new NotFoundException(nameof(Receipt), accrual.ReceiptId.Value);
             return ToReceiptDto(existing);
         }
@@ -270,25 +270,6 @@ public sealed class AccrualService(
         if (!string.Equals(currency, baseCurrency, StringComparison.OrdinalIgnoreCase))
             throw new ValidationException(
                 $"An exchange rate to the base currency ({baseCurrency}) is required for {currency} transactions.");
-    }
-
-    /// <summary>
-    /// Drops the owner's cached dashboard aggregates after a committed write.
-    /// Best-effort: a cache failure must never fail a write that already
-    /// succeeded — the entry self-heals on its 5-minute TTL.
-    /// </summary>
-    private async Task InvalidateDashboardAsync(Guid userId, CancellationToken cancellationToken)
-    {
-        try
-        {
-            await dashboardCache.InvalidateAsync(userId, cancellationToken);
-        }
-        catch (Exception ex)
-        {
-            logger.LogWarning(ex,
-                "Failed to invalidate dashboard cache for user {UserId}; it will expire on TTL.",
-                userId);
-        }
     }
 
     private async Task<Accrual> LoadOwnedAsync(Guid id, CancellationToken cancellationToken)

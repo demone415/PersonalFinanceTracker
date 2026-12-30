@@ -40,6 +40,11 @@ public class BackgroundTask : IUserOwnedEntity
     /// <summary>How many processing attempts have been made (incremented on each failed attempt).</summary>
     public int Attempts { get; private set; }
 
+    // Non-null until the dispatcher has handed the job to Hangfire.
+    public string? DispatchPayload { get; private set; }
+
+    public void SetDispatchPayload(string payload) => DispatchPayload = payload;
+
     public DateTimeOffset CreatedAt { get; private set; }
     public DateTimeOffset? CompletedAt { get; private set; }
 

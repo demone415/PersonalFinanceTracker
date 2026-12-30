@@ -25,6 +25,7 @@ public class Receipt : IUserOwnedEntity
     // Fetch tracking
     public ReceiptFetchStatus FetchStatus { get; private set; }
     public int FetchAttempts { get; private set; }
+    public DateTimeOffset? FirstFetchAttemptAt { get; private set; }
     public DateTimeOffset? NextFetchAt { get; private set; }
     public string? RawMetadata { get; private set; }
 
@@ -36,8 +37,7 @@ public class Receipt : IUserOwnedEntity
     public const int MaxFetchAttempts = 5;
 
     /// <summary>
-    /// Reschedule scheme for a "not yet in the tax DB" outcome (code 2): the wait
-    /// before the 2nd…5th attempt. With 4 delays the receipt is tried at most
+    /// Offsets from the first provider call for the 2nd…5th attempt. With 4 offsets the receipt is tried at most
     /// <see cref="MaxFetchAttempts"/> times.
     /// </summary>
     private static readonly TimeSpan[] RetryDelays =
@@ -120,20 +120,23 @@ public class Receipt : IUserOwnedEntity
 
     public void RemoveItem(ReceiptItem item) => _items.Remove(item);
 
-    /// <summary>Call once per provider invocation before applying the outcome.</summary>
+    /// <summary>Capture the first real provider invocation, including code 4 responses.</summary>
+    public void StartFetch(DateTimeOffset now) => FirstFetchAttemptAt ??= now;
+
+    /// <summary>Count a provider outcome against the retry budget (except code 4).</summary>
     public void RecordAttempt() => FetchAttempts++;
 
     /// <summary>True while another provider attempt is still permitted.</summary>
     public bool HasAttemptsRemaining => FetchAttempts < MaxFetchAttempts;
 
     /// <summary>
-    /// The wait before the next attempt given how many have already been made, or
-    /// <c>null</c> when the retry budget is exhausted (caller moves to RetryLimit).
+    /// The absolute deadline of the next attempt, or <c>null</c> if unknown or exhausted.
     /// </summary>
-    public TimeSpan? GetNextRetryDelay()
+    public DateTimeOffset? GetNextRetryAt()
     {
-        var index = FetchAttempts - 1; // delay that follows the attempt just made
-        return index >= 0 && index < RetryDelays.Length ? RetryDelays[index] : null;
+        var index = FetchAttempts - 1;
+        return FirstFetchAttemptAt is { } first && index >= 0 && index < RetryDelays.Length
+            ? first + RetryDelays[index] : null;
     }
 
     public void MarkFetched(string? rawMetadata)

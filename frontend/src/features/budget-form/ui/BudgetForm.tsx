@@ -13,6 +13,7 @@ import {
   SelectValue,
 } from '@/shared/ui/select'
 import { formatMonthLong } from '@/shared/lib/format'
+import { useSubmitGuard } from '@/shared/lib/use-submit-guard'
 import { budgetSchema, type BudgetFormValues } from '../model/budget-schema'
 
 interface Props {
@@ -35,6 +36,7 @@ export function BudgetForm({
   onSubmit,
   onCancel,
 }: Props) {
+  const guardSubmit = useSubmitGuard(submitting)
   const { data: categories } = useCategories()
   const { data: profile } = useProfile()
   const baseCurrency = profile?.currency ?? ''
@@ -60,7 +62,7 @@ export function BudgetForm({
   const yearOptions = [now.getFullYear() - 1, now.getFullYear(), now.getFullYear() + 1]
 
   return (
-    <form onSubmit={handleSubmit((values) => onSubmit({ ...values, currency: baseCurrency }))} className="space-y-4" noValidate>
+    <form onSubmit={handleSubmit((values) => guardSubmit(() => onSubmit({ ...values, currency: baseCurrency })))} className="space-y-4" noValidate>
       {/* Category */}
       <div className="space-y-1">
         <Label>Категория *</Label>

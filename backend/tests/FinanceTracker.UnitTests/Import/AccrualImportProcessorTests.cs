@@ -7,7 +7,9 @@ using FinanceTracker.Application.Features.Receipts;
 using FinanceTracker.Domain.Entities;
 using FinanceTracker.Domain.Enums;
 using FinanceTracker.Infrastructure.Persistence;
+using FinanceTracker.Infrastructure.Caching;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.Logging.Abstractions;
 using Moq;
 
@@ -71,6 +73,8 @@ public class AccrualImportProcessorTests
     {
         public AppDbContext Db { get; }
         public FakeFileStorage Storage { get; } = new();
+        public Mock<IDashboardCache> Cache { get; } = new();
+        public IDashboardCache? CacheOverride { get; set; }
         public Func<IReadOnlyList<ParsedReceipt>> ParseResult { get; set; } = () => [];
         public IReadOnlyList<string> ParseWarnings { get; set; } = [];
         public int ParseRowsFailed { get; set; }
@@ -92,7 +96,7 @@ public class AccrualImportProcessorTests
         public AccrualImportProcessor Processor() => new(
             Db, new UnitOfWork(Db),
             new StubParser(() => new FnsParseResult(ParseResult(), ParseWarnings, ParseRowsFailed)),
-            Storage, new FixedTimeProvider(Now), NullLogger<AccrualImportProcessor>.Instance);
+            Storage, CacheOverride ?? Cache.Object, new FixedTimeProvider(Now), NullLogger<AccrualImportProcessor>.Instance);
 
         public BackgroundTask SeedTask(Guid userId)
         {
@@ -123,6 +127,62 @@ public class AccrualImportProcessorTests
         string number, string inn, DateTimeOffset date, decimal total, params ParsedReceiptItem[] items) =>
         new(number, inn, "Магазин", "Адрес", date, total, Category: null, Description: null,
             Items: items.Length == 0 ? [new ParsedReceiptItem("Товар", total, 1, total)] : items);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_InvalidatesOwnerAfterCommit_AndCacheFailureDoesNotRetry(bool failCache)
+    {
+        var h = new Harness(Guid.NewGuid().ToString());
+        h.ParseResult = () => [MakeReceipt("39", "2540167061", Now, 100m)];
+        var task = h.SeedTask(Owner);
+        h.Cache.Setup(c => c.InvalidateAsync(Owner, It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                Assert.Equal(BackgroundTaskStatus.Done, h.Reload(task.Id).Status);
+                Assert.Single(h.Db.Accruals.AsNoTracking());
+                return failCache ? Task.FromException(new InvalidOperationException("cache")) : Task.CompletedTask;
+            });
+        var result = await h.Processor().ProcessAsync(task.Id, SourceKey);
+        Assert.Equal(AccrualImportOutcome.Completed, result.Status);
+        Assert.Equal(AccrualImportOutcome.Skipped, (await h.Processor().ProcessAsync(task.Id, SourceKey)).Status);
+        Assert.Single(h.Db.Accruals.AsNoTracking());
+        h.Cache.Verify(c => c.InvalidateAsync(Owner, It.IsAny<CancellationToken>()), Times.Once);
+    }
+
+    [Fact]
+    public async Task Import_RemovesOnlyOwnersCachedDashboard()
+    {
+        var h = new Harness(Guid.NewGuid().ToString());
+        var services = new ServiceCollection();
+        services.AddFusionCache();
+        using var provider = services.BuildServiceProvider();
+        var cache = new FusionCacheDashboardCache(provider.GetRequiredService<ZiggyCreatures.Caching.Fusion.IFusionCache>());
+        h.CacheOverride = cache;
+        h.ParseResult = () => [MakeReceipt("39", "2540167061", Now, 100m)];
+        var task = h.SeedTask(Owner);
+        await cache.GetOrSetAsync("owner", Owner, _ => Task.FromResult(1));
+        await cache.GetOrSetAsync("other", Other, _ => Task.FromResult(2));
+        await h.Processor().ProcessAsync(task.Id, SourceKey);
+        Assert.Equal(3, await cache.GetOrSetAsync("owner", Owner, _ => Task.FromResult(3)));
+        Assert.Equal(2, await cache.GetOrSetAsync("other", Other, _ => Task.FromResult(4)));
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Import_DuplicateOrEmpty_DoesNotInvalidate(bool duplicate)
+    {
+        var h = new Harness(Guid.NewGuid().ToString());
+        if (duplicate)
+        {
+            h.SeedExistingReceipt(Owner, "39", "2540167061", Now);
+            h.ParseResult = () => [MakeReceipt("39", "2540167061", Now, 100m)];
+        }
+        var task = h.SeedTask(Owner);
+        Assert.Equal(AccrualImportOutcome.Completed, (await h.Processor().ProcessAsync(task.Id, SourceKey)).Status);
+        h.Cache.Verify(c => c.InvalidateAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
+    }
 
     [Fact]
     public async Task Import_CreatesAccrualReceiptItems_AndMarksDone()
@@ -194,7 +254,7 @@ public class AccrualImportProcessorTests
         var limiter = new Mock<IReceiptRateLimiter>();
         var processor = new ReceiptFetchProcessor(h.Db, new UnitOfWork(h.Db), provider.Object,
             limiter.Object, Mock.Of<IReceiptDeadLetterQueue>(),
-            Mock.Of<IReceiptFeatureGate>(g => g.IsScanningEnabled), TimeProvider.System,
+            Mock.Of<IReceiptFeatureGate>(g => g.IsScanningEnabled), Mock.Of<IDashboardCache>(), TimeProvider.System,
             NullLogger<ReceiptFetchProcessor>.Instance);
         var result = await processor.ProcessAsync(receipt.Id);
         Assert.Equal(ReceiptFetchProcessingStatus.Skipped, result.Status);
@@ -291,6 +351,7 @@ public class AccrualImportProcessorTests
         // counts instead of seeing its own half-written rows.
         Assert.Empty(h.Db.Accruals.IgnoreQueryFilters().Where(a => a.UserId == Owner));
         Assert.Empty(h.Db.Receipts.IgnoreQueryFilters().Where(r => r.UserId == Owner));
+        h.Cache.Verify(c => c.InvalidateAsync(It.IsAny<Guid>(), It.IsAny<CancellationToken>()), Times.Never);
     }
 
     [Fact]

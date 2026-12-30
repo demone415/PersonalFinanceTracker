@@ -69,6 +69,7 @@ public static class BackgroundProcessingServiceCollectionExtensions
         services.AddScoped<IMessagePublisher, WolverineMessagePublisher>();
 
         services.AddHostedService<ReceiptDispatchRecurringInstaller>();
+        services.AddHostedService<DurableJobDispatcher>();
 
         return services;
     }

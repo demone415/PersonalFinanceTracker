@@ -18,6 +18,7 @@ public sealed class AccrualExportJob(
     AccrualExportProcessor processor,
     IAccrualExportScheduler scheduler)
 {
+    [TaskExecutionLock]
     public async Task RunAsync(Guid taskId, AccrualExportFilter filter, CancellationToken cancellationToken)
     {
         var result = await processor.ProcessAsync(taskId, filter, cancellationToken);

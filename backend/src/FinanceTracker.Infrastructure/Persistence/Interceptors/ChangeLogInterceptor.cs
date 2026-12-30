@@ -55,31 +55,59 @@ public sealed class ChangeLogInterceptor(ICurrentUserService currentUser) : Save
                         && e.State is EntityState.Added or EntityState.Modified or EntityState.Deleted)
             .ToList();
 
+        var itemDeltas = CollectReceiptItemDeltas(eventData.Context);
+        var tagEntries = eventData.Context.ChangeTracker.Entries<AccrualTag>().ToList();
+        var changedTagIds = tagEntries.Where(e => e.State is EntityState.Added or EntityState.Deleted)
+            .Select(e => e.Entity.AccrualId).ToHashSet();
+        var tagsByAccrual = tagEntries.ToLookup(e => e.Entity.AccrualId);
+        var receiptOwners = eventData.Context.ChangeTracker.Entries<Receipt>()
+            .Select(e => (e.Entity.Id, e.Entity.UserId)).ToHashSet();
+        var includedAccruals = entries.Where(e => e.Entity is Accrual)
+            .Select(e => ((Accrual)e.Entity).Id).ToHashSet();
+        foreach (var parent in eventData.Context.ChangeTracker.Entries<Accrual>())
+        {
+            var receiptMatches = parent.Entity.ReceiptId is Guid id && itemDeltas.ContainsKey(id)
+                && receiptOwners.Contains((id, parent.Entity.UserId));
+            if ((changedTagIds.Contains(parent.Entity.Id) || receiptMatches) && includedAccruals.Add(parent.Entity.Id))
+                entries.Add(parent);
+        }
         if (entries.Count == 0) return new ValueTask<InterceptionResult<int>>(result);
 
-        // In an HTTP request the caller is on the JWT. Background jobs (e.g. FNS
-        // import) have no HTTP user, so fall back to the entity's own owner — every
-        // tracked type is an IUserOwnedEntity — otherwise their changes would never
-        // reach the per-user Журнал.
+        // The journal belongs to the entity owner even when an administrator acts
+        // on another user's data or a background job has no HTTP caller.
         var callerId = currentUser.UserId;
 
         // Receipt line-item add/remove deltas keyed by their receipt. ReceiptItem is
         // not a tracked type on its own — we fold its deltas into the owning accrual's
         // snapshot so a "receipt fetched/imported" entry shows the positions.
-        var itemDeltas = CollectReceiptItemDeltas(eventData.Context);
-
         foreach (var entry in entries)
         {
-            var userId = callerId ?? (entry.Entity as IUserOwnedEntity)?.UserId;
+            var ownerId = (entry.Entity as IUserOwnedEntity)?.UserId;
+            var userId = ownerId ?? callerId;
             if (userId is null) continue;
 
             var (action, before, after) = Snapshot(entry);
 
-            if (entry.Entity is Accrual && ReceiptIdOf(entry) is Guid receiptId
-                && itemDeltas.TryGetValue(receiptId, out var delta))
+            if (entry.Entity is Accrual accrual && ReceiptIdOf(entry) is Guid receiptId
+                && itemDeltas.TryGetValue(receiptId, out var delta)
+                && receiptOwners.Contains((receiptId, accrual.UserId)))
             {
                 before = WithItems(before, delta.Removed);
                 after = WithItems(after, delta.Added);
+            }
+
+            if (entry.Entity is Accrual tagged && changedTagIds.Contains(tagged.Id))
+            {
+                var tags = tagsByAccrual[tagged.Id];
+                var oldTags = tags.Where(t => t.State != EntityState.Added).Select(t => t.Entity.Tag).Order().ToArray();
+                var newTags = tags.Where(t => t.State != EntityState.Deleted).Select(t => t.Entity.Tag).Order().ToArray();
+                if (!oldTags.SequenceEqual(newTags))
+                {
+                    if (entry.State != EntityState.Added) { before ??= new JsonObject(); before["Tags"] = JsonSerializer.SerializeToNode(oldTags); }
+                    if (entry.State != EntityState.Deleted) { after ??= new JsonObject(); after["Tags"] = JsonSerializer.SerializeToNode(newTags); }
+                }
+                else if (entry.State == EntityState.Unchanged && !itemDeltas.ContainsKey(tagged.ReceiptId ?? Guid.Empty))
+                    continue;
             }
 
             var log = new ChangeLog(
@@ -126,6 +154,7 @@ public sealed class ChangeLogInterceptor(ICurrentUserService currentUser) : Save
             arr.Add(new JsonObject
             {
                 ["Name"] = it.Name,
+                ["Price"] = JsonValue.Create(it.Price),
                 ["Quantity"] = JsonValue.Create(it.Quantity),
                 ["Sum"] = JsonValue.Create(it.Sum),
             });
@@ -143,18 +172,29 @@ public sealed class ChangeLogInterceptor(ICurrentUserService currentUser) : Save
         {
             var added = e.State == EntityState.Added;
             var removed = e.State == EntityState.Deleted;
-            if (!added && !removed) continue;
+            var modified = e.State == EntityState.Modified;
+            if (!added && !removed && !modified) continue;
 
-            var values = added ? e.CurrentValues : e.OriginalValues;
+            var values = removed ? e.OriginalValues : e.CurrentValues;
             var receiptId = (Guid)values[nameof(ReceiptItem.ReceiptId)]!;
             var line = new ItemLine(
                 (string?)values[nameof(ReceiptItem.Name)] ?? string.Empty,
+                (decimal)values[nameof(ReceiptItem.Price)]!,
                 (decimal)values[nameof(ReceiptItem.Quantity)]!,
                 (decimal)values[nameof(ReceiptItem.Sum)]!);
 
             if (!map.TryGetValue(receiptId, out var delta))
                 map[receiptId] = delta = new ReceiptItemDelta();
-            (added ? delta.Added : delta.Removed).Add(line);
+            if (added || removed) (added ? delta.Added : delta.Removed).Add(line);
+            if (modified)
+            {
+                delta.Removed.Add(new ItemLine(
+                    (string?)e.OriginalValues[nameof(ReceiptItem.Name)] ?? string.Empty,
+                    (decimal)e.OriginalValues[nameof(ReceiptItem.Price)]!,
+                    (decimal)e.OriginalValues[nameof(ReceiptItem.Quantity)]!,
+                    (decimal)e.OriginalValues[nameof(ReceiptItem.Sum)]!));
+                delta.Added.Add(line);
+            }
         }
 
         return map;
@@ -174,7 +214,7 @@ public sealed class ChangeLogInterceptor(ICurrentUserService currentUser) : Save
         return keyValue is Guid id ? id : Guid.Empty;
     }
 
-    private readonly record struct ItemLine(string Name, decimal Quantity, decimal Sum);
+    private readonly record struct ItemLine(string Name, decimal Price, decimal Quantity, decimal Sum);
 
     private sealed class ReceiptItemDelta
     {

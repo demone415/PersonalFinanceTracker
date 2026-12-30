@@ -27,5 +27,6 @@ internal sealed class BackgroundTaskConfiguration : IEntityTypeConfiguration<Bac
 
         // The owner's job list, newest first.
         builder.HasIndex(t => new { t.UserId, t.CreatedAt });
+        builder.HasIndex(t => t.CreatedAt).HasFilter("\"DispatchPayload\" IS NOT NULL");
     }
 }

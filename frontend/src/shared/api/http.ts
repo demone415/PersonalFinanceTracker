@@ -1,31 +1,21 @@
 import { env } from '@/shared/config/env'
+import { useToastStore } from '@/shared/lib/toast'
+import { request, UncertainOutcomeError } from './request'
 import { supabase } from './supabase'
 
-/**
- * Thin fetch wrapper around the backend API. Attaches the current GoTrue access
- * token as a Bearer header when a session exists; the backend validates it.
- */
+/** Requests to the application API only; GoTrue uses its own client. */
 export async function http<T>(path: string, init?: RequestInit): Promise<T> {
   const { data } = await supabase.auth.getSession()
-  const token = data.session?.access_token
-
-  const response = await fetch(`${env.apiUrl}${path}`, {
-    ...init,
-    headers: {
-      'Content-Type': 'application/json',
-      ...(token ? { Authorization: `Bearer ${token}` } : {}),
-      ...init?.headers,
-    },
-  })
-
-  if (!response.ok) {
-    throw new Error(`Request failed: ${response.status} ${response.statusText}`)
+  const session = data.session
+  const headers = new Headers(init?.headers)
+  if (session?.access_token) headers.set('Authorization', `Bearer ${session.access_token}`)
+  try {
+    return await request<T>(`${env.apiUrl}${path}`, { ...init, headers }, async () => {
+      const current = await supabase.auth.getSession()
+      return current.data.session?.user.id === session?.user.id
+    })
+  } catch (error) {
+    if (error instanceof UncertainOutcomeError) useToastStore.getState().show(error.message, 'error')
+    throw error
   }
-
-  // 204 No Content (e.g. DELETE) has no body to parse.
-  if (response.status === 204 || response.headers.get('content-length') === '0') {
-    return undefined as T
-  }
-
-  return response.json() as Promise<T>
 }

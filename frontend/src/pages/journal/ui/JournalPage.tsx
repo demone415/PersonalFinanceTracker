@@ -65,7 +65,7 @@ const HIDDEN_KEYS = new Set([
 ])
 
 type Snapshot = Record<string, unknown>
-type ItemLine = { Name?: string; Quantity?: number; Sum?: number }
+type ItemLine = { Name?: string; Price?: number; Quantity?: number; Sum?: number }
 
 /** Returned when a snapshot string is present but not valid JSON (vs. legitimately absent). */
 const CORRUPT = Symbol('corrupt-snapshot')
@@ -140,17 +140,12 @@ function diffRows(before: Snapshot | null, after: Snapshot | null) {
   return rows
 }
 
-/** Receipt positions that appeared / disappeared, keyed by name+sum to dedupe overlaps. */
+/** The API sends only changed lines. Equal names and totals can hide price or quantity edits. */
 function itemDiff(before: Snapshot | null, after: Snapshot | null) {
-  const toMap = (s: Snapshot | null) => {
-    const list = Array.isArray(s?.Items) ? (s.Items as ItemLine[]) : []
-    return new Map(list.map((i) => [`${i.Name}|${i.Sum}`, i]))
+  return {
+    removed: Array.isArray(before?.Items) ? (before.Items as ItemLine[]) : [],
+    added: Array.isArray(after?.Items) ? (after.Items as ItemLine[]) : [],
   }
-  const beforeMap = toMap(before)
-  const afterMap = toMap(after)
-  const added = [...afterMap].filter(([k]) => !beforeMap.has(k)).map(([, v]) => v)
-  const removed = [...beforeMap].filter(([k]) => !afterMap.has(k)).map(([, v]) => v)
-  return { added, removed }
 }
 
 function ItemRow({ item, kind }: { item: ItemLine; kind: 'added' | 'removed' }) {
@@ -162,7 +157,12 @@ function ItemRow({ item, kind }: { item: ItemLine; kind: 'added' | 'removed' }) 
     <li className="flex items-center gap-2 text-xs">
       <Icon className={`size-3.5 shrink-0 ${cls}`} aria-hidden />
       <span className="min-w-0 flex-1 truncate text-foreground">{item.Name || 'Без названия'}</span>
-      {item.Quantity != null && item.Quantity !== 1 && (
+      {item.Price != null && (
+        <span className="shrink-0 tabular-nums text-muted-foreground">
+          {Number(item.Price).toLocaleString('ru-RU', { maximumFractionDigits: 4 })} за ед.
+        </span>
+      )}
+      {item.Quantity != null && (item.Price != null || item.Quantity !== 1) && (
         <span className="shrink-0 tabular-nums text-muted-foreground">×{item.Quantity}</span>
       )}
       {item.Sum != null && (

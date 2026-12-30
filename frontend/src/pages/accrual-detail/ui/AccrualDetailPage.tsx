@@ -19,6 +19,7 @@ import { Label } from '@/shared/ui/label'
 import { LucideIcon } from '@/shared/ui/lucide-icon'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { formatDateTimeRu } from '@/shared/lib/format'
+import { useSubmitGuard } from '@/shared/lib/use-submit-guard'
 
 function ReceiptItemRow({
   item,
@@ -101,8 +102,9 @@ function ReceiptItemRow({
   )
 }
 
-function AddItemForm({ onAdd }: { onAdd: (input: ReceiptItemInput) => void }) {
+function AddItemForm({ onAdd, submitting }: { onAdd: (input: ReceiptItemInput) => void; submitting: boolean }) {
   const [form, setForm] = useState<ReceiptItemInput>({ name: '', price: 0, quantity: 1, sum: 0 })
+  const guardSubmit = useSubmitGuard(submitting)
 
   function autoSum() {
     setForm((f) => ({ ...f, sum: parseFloat((f.price * f.quantity).toFixed(2)) }))
@@ -149,8 +151,8 @@ function AddItemForm({ onAdd }: { onAdd: (input: ReceiptItemInput) => void }) {
       </div>
       <Button
         size="sm"
-        disabled={!form.name.trim()}
-        onClick={() => { onAdd(form); setForm({ name: '', price: 0, quantity: 1, sum: 0 }) }}
+        disabled={!form.name.trim() || submitting}
+        onClick={() => guardSubmit(() => { onAdd(form); setForm({ name: '', price: 0, quantity: 1, sum: 0 }) })}
       >
         Добавить
       </Button>
@@ -301,6 +303,7 @@ export function AccrualDetailPage() {
         )}
 
         <AddItemForm
+          submitting={addItemMutation.isPending}
           onAdd={(input) => addItemMutation.mutate({ accrualId: id!, input })}
         />
       </section>
