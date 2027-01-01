@@ -370,4 +370,60 @@ public class AccrualImportProcessorTests
         Assert.Equal(1, summary.RowsFailed);
         Assert.Single(summary.Warnings);
     }
+
+    [Fact]
+    public async Task ProjectPayload_AssignsOnlyNewRows_AndRetainsLegacyCompatibility()
+    {
+        var h = new Harness(Guid.NewGuid().ToString());
+        var project = new Project(Owner, "Trip");
+        h.Db.Projects.Add(project);
+        await new UnitOfWork(h.Db).SaveChangesAsync();
+        h.SeedExistingReceipt(Owner, "39", "inn", Now);
+        h.ParseResult = () => [MakeReceipt("39", "inn", Now, 100m), MakeReceipt("40", "inn", Now, 50m)];
+        var task = h.SeedTask(Owner);
+        var payload = JsonSerializer.Serialize(new ImportDispatchPayload(SourceKey, project.Id));
+        var result = await h.Processor().ProcessAsync(task.Id, payload);
+        Assert.Equal(AccrualImportOutcome.Completed, result.Status);
+        Assert.Equal(1, result.Summary!.ReceiptsSkippedDuplicate);
+        Assert.Equal(project.Id, Assert.Single(h.Db.Accruals).ProjectId);
+    }
+
+    [Theory]
+    [InlineData(true)]
+    [InlineData(false)]
+    public async Task ProjectPayload_RejectsArchivedOrForeignProject(bool archived)
+    {
+        var h = new Harness(Guid.NewGuid().ToString());
+        var project = new Project(archived ? Owner : Other, "Trip");
+        if (archived) project.Archive();
+        h.Db.Projects.Add(project);
+        await new UnitOfWork(h.Db).SaveChangesAsync();
+        var task = h.SeedTask(Owner);
+        var payload = JsonSerializer.Serialize(new ImportDispatchPayload(SourceKey, project.Id));
+        var result = await h.Processor().ProcessAsync(task.Id, payload);
+        Assert.Equal(AccrualImportOutcome.Failed, result.Status);
+        Assert.Contains("проект", h.Reload(task.Id).Error!, StringComparison.OrdinalIgnoreCase);
+        Assert.Empty(h.Db.Accruals);
+    }
+
+
+    [Fact]
+    public async Task ProjectPayload_RetryRevalidatesProjectAfterTransientFailure()
+    {
+        var h = new Harness(Guid.NewGuid().ToString());
+        var project = new Project(Owner, "Trip");
+        h.Db.Projects.Add(project);
+        await new UnitOfWork(h.Db).SaveChangesAsync();
+        h.ParseResult = () => [MakeReceipt("40", "inn", Now, 50m)];
+        var task = h.SeedTask(Owner);
+        var payload = JsonSerializer.Serialize(new ImportDispatchPayload(SourceKey, project.Id));
+        h.Storage.OnUpload = () => throw new InvalidOperationException("transient");
+        Assert.Equal(AccrualImportOutcome.Rescheduled, (await h.Processor().ProcessAsync(task.Id, payload)).Status);
+        h.Storage.OnUpload = null;
+        var current = await h.Db.Projects.SingleAsync(p => p.Id == project.Id);
+        current.Archive();
+        await new UnitOfWork(h.Db).SaveChangesAsync();
+        Assert.Equal(AccrualImportOutcome.Failed, (await h.Processor().ProcessAsync(task.Id, payload)).Status);
+        Assert.Empty(h.Db.Accruals);
+    }
 }

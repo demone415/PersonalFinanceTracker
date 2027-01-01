@@ -330,4 +330,34 @@ public class AccrualExportProcessorTests
         Assert.Single(h.Storage.Objects);
         Assert.True(h.Storage.Objects.ContainsKey(saved.ResultObjectKey));
     }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task ProjectFilter_ExportsOnlyMatchingOwnerRows(bool withoutProject)
+    {
+        var h = new Harness(Guid.NewGuid().ToString());
+        var project = new Project(Owner, "Trip");
+        var assigned = new Accrual(Owner, 5m, Now, AccrualType.Expense, description: "assigned");
+        assigned.AssignProject(project);
+        var unassigned = new Accrual(Owner, 6m, Now, AccrualType.Expense, description: "unassigned");
+        var foreign = new Accrual(Other, 7m, Now, AccrualType.Expense, description: "foreign");
+        h.Db.Projects.Add(project);
+        h.Db.Accruals.AddRange(assigned, unassigned, foreign);
+        await new UnitOfWork(h.Db).SaveChangesAsync();
+        var task = h.SeedTask(Owner);
+        h.Db.ChangeTracker.Clear();
+        var filter = withoutProject
+            ? new AccrualExportFilter(WithoutProject: true)
+            : new AccrualExportFilter(ProjectId: project.Id);
+        Assert.Equal(AccrualExportOutcome.Completed, (await h.Processor.ProcessAsync(task.Id, filter)).Status);
+        var line = Assert.Single(h.DataLines(task.ResultObjectKey));
+        Assert.Contains(withoutProject ? "unassigned" : "assigned", line);
+        if (!withoutProject)
+        {
+            Assert.Contains(project.Id.ToString(), line);
+            Assert.Contains("Trip", line);
+        }
+        Assert.DoesNotContain("foreign", line);
+    }
 }

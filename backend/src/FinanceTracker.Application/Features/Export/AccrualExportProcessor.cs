@@ -1,4 +1,5 @@
 using FinanceTracker.Application.Common.Interfaces;
+using FinanceTracker.Application.Features.Projects;
 using FinanceTracker.Domain.Enums;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -150,6 +151,8 @@ public sealed class AccrualExportProcessor(
             .IgnoreQueryFilters()
             .Where(a => a.UserId == ownerId);
 
+        query = ProjectFilter.Apply(query, filter.ProjectId, filter.WithoutProject);
+
         if (filter.DateFrom.HasValue)
             query = query.Where(a => a.Date >= filter.DateFrom.Value);
         if (filter.DateTo.HasValue)
@@ -177,7 +180,8 @@ public sealed class AccrualExportProcessor(
                 a.Description,
                 a.IncludeInStats,
                 a.GroupId,
-                a.Tags.Select(t => t.Tag).ToList()))
+                a.Tags.Select(t => t.Tag).ToList(),
+                a.ProjectId, a.Project != null && a.Project.UserId == ownerId ? a.Project.Name : null))
             .ToListAsync(cancellationToken);
     }
 }

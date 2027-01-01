@@ -104,4 +104,35 @@ public class ScanCurrencyTests
         Assert.Null(accrual.ExchangeRate);
         Assert.Equal(100m, accrual.AmountInBaseCurrency);
     }
+
+    [Fact]
+    public async Task Scan_AssignsProjectWithoutApplyingDefaults()
+    {
+        using var db = await ContextAsync("RUB");
+        var project = new Project(User, "Trip", defaultCurrency: "USD", defaultExchangeRate: 10m);
+        db.Projects.Add(project);
+        await new UnitOfWork(db).SaveChangesAsync();
+        await ScanService(db, new Mock<IMessagePublisher>()).ScanAsync(new ScanQrRequest(Qr, ProjectId: project.Id));
+        var accrual = Assert.Single(db.Accruals);
+        Assert.Equal(project.Id, accrual.ProjectId);
+        Assert.Equal("RUB", accrual.Currency);
+        Assert.Null(accrual.ExchangeRate);
+    }
+
+    [Fact]
+    public async Task Scan_RejectsArchivedOrForeignProject()
+    {
+        using var db = await ContextAsync("RUB");
+        var archived = new Project(User, "Archived");
+        archived.Archive();
+        var foreign = new Project(Guid.NewGuid(), "Foreign");
+        db.Projects.AddRange(archived, foreign);
+        await new UnitOfWork(db).SaveChangesAsync();
+        var service = ScanService(db, new Mock<IMessagePublisher>());
+        await Assert.ThrowsAsync<ValidationException>(() => service.ScanAsync(new ScanQrRequest(Qr, ProjectId: archived.Id)));
+        await Assert.ThrowsAsync<NotFoundException>(() => service.ScanAsync(new ScanQrRequest(Qr, ProjectId: foreign.Id)));
+        Assert.Empty(db.Accruals);
+        Assert.Empty(db.Receipts);
+    }
+
 }

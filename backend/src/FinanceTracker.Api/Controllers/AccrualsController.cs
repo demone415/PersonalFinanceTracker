@@ -105,6 +105,7 @@ public sealed class AccrualsController : ControllerBase
     [RequestSizeLimit(20 * 1024 * 1024)]
     public async Task<ActionResult<ImportJobResponse>> Import(
         IFormFile file,
+        [FromForm] Guid? projectId,
         [FromServices] AccrualImportService service,
         CancellationToken cancellationToken)
     {
@@ -112,7 +113,7 @@ public sealed class AccrualsController : ControllerBase
             throw new ValidationException("Не приложен файл для импорта.");
 
         await using var stream = file.OpenReadStream();
-        var response = await service.CreateImportAsync(stream, cancellationToken);
+        var response = await service.CreateImportAsync(stream, cancellationToken, projectId);
         return Accepted($"/api/v1/jobs/{response.JobId}", response);
     }
 

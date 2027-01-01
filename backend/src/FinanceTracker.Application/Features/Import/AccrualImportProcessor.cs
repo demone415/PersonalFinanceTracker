@@ -88,6 +88,32 @@ public sealed class AccrualImportProcessor(
             await unitOfWork.SaveChangesAsync(cancellationToken);
         }
 
+        Project? project = null;
+        if (sourceObjectKey.StartsWith('{'))
+        {
+            try
+            {
+                var payload = JsonSerializer.Deserialize<ImportDispatchPayload>(sourceObjectKey) ?? throw new JsonException();
+                if (string.IsNullOrWhiteSpace(payload.SourceObjectKey)) throw new JsonException();
+                project = await db.Projects.IgnoreQueryFilters().FirstOrDefaultAsync(
+                    p => p.Id == payload.ProjectId && p.UserId == task.UserId && !p.IsArchived, cancellationToken);
+                if (project is null)
+                {
+                    task.Fail("Проект импорта недоступен или архивирован.", timeProvider.GetUtcNow());
+                    await unitOfWork.SaveChangesAsync(cancellationToken);
+                    return new(AccrualImportOutcome.Failed);
+                }
+                sourceObjectKey = payload.SourceObjectKey;
+            }
+            catch (JsonException)
+            {
+                task.Fail("Параметры импорта повреждены.", timeProvider.GetUtcNow());
+                await unitOfWork.SaveChangesAsync(cancellationToken);
+                return new(AccrualImportOutcome.Failed);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception ex) { return await HandleFailureAsync(task.Id, ex, cancellationToken); }
+        }
         FnsParseResult parseResult;
         try
         {
@@ -118,7 +144,7 @@ public sealed class AccrualImportProcessor(
             // summary is uploaded first; if anything fails the data is never
             // committed (see HandleFailureAsync), so a retry re-runs cleanly with
             // accurate counts instead of seeing its own half-written rows.
-            var summary = await ImportAsync(task, parseResult, cancellationToken);
+            var summary = await ImportAsync(task, parseResult, project, cancellationToken);
 
             var bytes = JsonSerializer.SerializeToUtf8Bytes(summary, SummaryJsonOptions);
             using (var stream = new MemoryStream(bytes, writable: false))
@@ -155,7 +181,7 @@ public sealed class AccrualImportProcessor(
     /// commits them together with the task completion in one SaveChanges.
     /// </summary>
     private async Task<ImportSummary> ImportAsync(
-        BackgroundTask task, FnsParseResult parsed, CancellationToken cancellationToken)
+        BackgroundTask task, FnsParseResult parsed, Project? project, CancellationToken cancellationToken)
     {
         var ownerId = task.UserId;
 
@@ -218,6 +244,7 @@ public sealed class AccrualImportProcessor(
                 ownerId, pr.Total, pr.Date, AccrualType.Expense,
                 currency: "RUB", categoryId: categoryId, description: description, includeInStats: true);
             accrual.SetReceipt(receipt.Id);
+            if (project is not null) accrual.AssignProject(project);
 
             db.Receipts.Add(receipt);
             db.Accruals.Add(accrual);

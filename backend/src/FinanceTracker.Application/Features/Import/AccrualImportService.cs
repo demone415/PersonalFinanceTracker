@@ -1,3 +1,5 @@
+using System.Text.Json;
+using Microsoft.EntityFrameworkCore;
 using FinanceTracker.Application.Common.Exceptions;
 using FinanceTracker.Application.Common.Interfaces;
 using FinanceTracker.Domain.Entities;
@@ -25,7 +27,7 @@ public sealed class AccrualImportService(
 
     public async Task<ImportJobResponse> CreateImportAsync(
         Stream file,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default, Guid? projectId = null)
     {
         var userId = currentUser.UserId
             ?? throw new ForbiddenAccessException("Authentication required.");
@@ -33,6 +35,12 @@ public sealed class AccrualImportService(
         if (file is null || (file.CanSeek && file.Length == 0))
             throw new ValidationException("Файл импорта пуст.");
 
+        if (projectId is { } id)
+        {
+            var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == id && p.UserId == userId, cancellationToken)
+                ?? throw new NotFoundException(nameof(Project), id);
+            if (project.IsArchived) throw new ValidationException("Cannot assign an archived project.");
+        }
         var task = new BackgroundTask(userId, BackgroundTaskType.ImportFns);
 
         // Store the source workbook under a private, randomly generated key the job reads
@@ -40,7 +48,7 @@ public sealed class AccrualImportService(
         var sourceObjectKey = $"imports/src/{Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant()}.xlsx";
         await fileStorage.UploadAsync(sourceObjectKey, file, XlsxContentType, cancellationToken);
 
-        task.SetDispatchPayload(sourceObjectKey);
+        task.SetDispatchPayload(projectId.HasValue ? JsonSerializer.Serialize(new ImportDispatchPayload(sourceObjectKey, projectId.Value)) : sourceObjectKey);
         db.BackgroundTasks.Add(task);
 
         // Persist the task and dispatch payload atomically.

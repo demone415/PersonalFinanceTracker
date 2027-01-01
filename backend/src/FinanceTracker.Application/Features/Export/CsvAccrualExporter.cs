@@ -21,7 +21,7 @@ public sealed record AccrualExportRow(
     string? Description,
     bool IncludeInStats,
     Guid? GroupId,
-    IReadOnlyList<string> Tags)
+    IReadOnlyList<string> Tags, Guid? ProjectId = null, string? ProjectName = null)
 {
     public decimal AmountInBaseCurrency => ExchangeRate.HasValue ? Amount * ExchangeRate.Value : Amount;
 }
@@ -49,7 +49,7 @@ public sealed class CsvAccrualExporter : IAccrualCsvExporter
     [
         "Date", "Type", "Amount", "Currency", "ExchangeRate",
         "AmountInBaseCurrency", "Category", "Description", "IncludeInStats",
-        "GroupId", "Tags",
+        "GroupId", "Tags", "ProjectId", "ProjectName",
     ];
 
     public byte[] Export(IEnumerable<AccrualExportRow> rows)
@@ -69,11 +69,13 @@ public sealed class CsvAccrualExporter : IAccrualCsvExporter
                 row.Currency,
                 row.ExchangeRate?.ToString(CultureInfo.InvariantCulture) ?? string.Empty,
                 row.AmountInBaseCurrency.ToString(CultureInfo.InvariantCulture),
-                row.CategoryName ?? string.Empty,
-                row.Description ?? string.Empty,
+                SafeText(row.CategoryName ?? string.Empty),
+                SafeText(row.Description ?? string.Empty),
                 row.IncludeInStats ? "true" : "false",
                 row.GroupId?.ToString() ?? string.Empty,
-                string.Join("; ", row.Tags),
+                SafeText(string.Join("; ", row.Tags)),
+                row.ProjectId?.ToString() ?? string.Empty,
+                SafeText(row.ProjectName ?? string.Empty),
             ]);
         }
 
@@ -99,6 +101,13 @@ public sealed class CsvAccrualExporter : IAccrualCsvExporter
         }
 
         sb.Append("\r\n");
+    }
+
+    private static string SafeText(string field)
+    {
+        var trimmed = field.TrimStart();
+        return (trimmed.Length > 0 && "=+-@".Contains(trimmed[0])) ||
+               (field.Length > 0 && "\t\r\n".Contains(field[0])) ? "'" + field : field;
     }
 
     private static string Escape(string field)

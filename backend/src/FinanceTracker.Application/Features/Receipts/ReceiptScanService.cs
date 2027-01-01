@@ -50,6 +50,13 @@ public sealed class ReceiptScanService(
             (!string.Equals(baseCurrency, "RUB", StringComparison.OrdinalIgnoreCase) && request.ExchangeRate is null))
             throw new ValidationException($"A positive exchange rate from RUB to {baseCurrency} is required.");
 
+        Project? project = null;
+        if (request.ProjectId is { } projectId)
+        {
+            project = await db.Projects.FirstOrDefaultAsync(p => p.Id == projectId && p.UserId == userId, cancellationToken)
+                ?? throw new NotFoundException(nameof(Project), projectId);
+            if (project.IsArchived) throw new ValidationException("Cannot assign an archived project.");
+        }
         var receipt = Receipt.CreateForQrScan(
             userId, qr.SumInKopecks, qr.Timestamp, qr.Raw,
             fd: qr.FiscalDocumentNumber, fn: qr.FiscalDriveNumber, fpd: qr.FiscalSign);
@@ -62,6 +69,7 @@ public sealed class ReceiptScanService(
             description: Accrual.PendingReceiptDescription,
             exchangeRate: string.Equals(baseCurrency, "RUB", StringComparison.OrdinalIgnoreCase) ? null : request.ExchangeRate);
         accrual.SetReceipt(receipt.Id);
+        if (project is not null) accrual.AssignProject(project);
 
         db.Receipts.Add(receipt);
         db.Accruals.Add(accrual);
