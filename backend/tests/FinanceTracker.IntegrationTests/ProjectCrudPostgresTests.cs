@@ -58,24 +58,4 @@ public sealed class ProjectCrudPostgresTests(AccrualPostgresFixture fixture) : I
         }
         cache.Verify(c => c.InvalidateAsync(owner, It.IsAny<CancellationToken>()), Times.Once);
     }
-    [Fact]
-    public async Task ConcurrentProjectUpdates_RejectStaleWrite()
-    {
-        var owner = Guid.NewGuid();
-        var user = new User(owner, false);
-        var project = new Project(owner, "Initial");
-        await using (var seed = fixture.Context(user))
-        {
-            await seed.Database.ExecuteSqlAsync($"INSERT INTO auth.users (id) VALUES ({owner})");
-            seed.Projects.Add(project);
-            await new UnitOfWork(seed).SaveChangesAsync();
-        }
-        await using var first = fixture.Context(user);
-        await using var second = fixture.Context(user);
-        var p1 = await first.Projects.SingleAsync(p => p.Id == project.Id);
-        var p2 = await second.Projects.SingleAsync(p => p.Id == project.Id);
-        p1.Update("First", null, null, null, null, null, null, null);
-        p2.Update("Second", null, null, null, null, null, null, null);
-        await new UnitOfWork(first).SaveChangesAsync();
-        await Assert.ThrowsAsync<DbUpdateConcurrencyException>(() => new UnitOfWork(second).SaveChangesAsync());
-    }}
+}

@@ -86,6 +86,7 @@ User (1) ───────────────────────�
                               │
                          ReceiptItem (N:1) ─── Category (N:N)
 
+User (1) ── (N) Project (1) ── (N) Accrual (необязательно)
 User (1) ── (N) Category
 User (1) ── (N) ChangeLog
 ```
@@ -104,6 +105,7 @@ Accrual
 ├── Description        string?
 ├── IncludeInStats     bool         включить в статистику
 ├── GroupId            Guid?        для группировки связанных транзакций
+├── ProjectId          Guid?        FK → Project, независим от GroupId
 ├── ReceiptId          Guid?        FK → Receipt (nullable)
 ├── Tags               ICollection<AccrualTag>
 └── CreatedAt          DateTimeOffset
@@ -124,6 +126,20 @@ Accrual
 > на сервере (операция в иностранной валюте без курса → 400), иначе агрегаты молча
 > посчитали бы её 1:1.
 
+### Project (проект)
+
+`Project` принадлежит пользователю и содержит `Id`, `UserId`, обязательное `Name`,
+необязательные `Description`, `Color`, `Icon`, `StartDate`, `EndDate`,
+`DefaultCurrency`, `DefaultExchangeRate`, а также `IsArchived`, `ArchivedAt`,
+`CreatedAt` и `UpdatedAt`. Даты проекта справочные. Названия могут повторяться.
+Повторный запрос архивации сохраняет исходную дату `ArchivedAt`. При восстановлении
+проекта она сбрасывается в `null`. В архивный проект нельзя добавить новые начисления.
+Удаление проекта очищает `ProjectId` начислений,
+сохраняя сами записи, `GroupId`, суммы, валюты и курсы. Проект использует `xmin`
+для оптимистической блокировки. `DefaultCurrency` проверяется по кодам региональных
+валют .NET. Подсказки валюты и курса не применяются к операциям
+автоматически и не меняют сохранённые курсы. Статистика проекта пересчитывает каждую
+операцию по её собственному курсу в базовую валюту владельца (§9, Epic 12).
 ### Receipt (чек)
 ```csharp
 Receipt
@@ -224,7 +240,7 @@ PATCH /auth/v1/admin/users/{userId}
 В seed-скрипте это выполняется при первом запуске.
 
 ### ChangeLog (лог изменений)
-Журнал принадлежит владельцу изменённой операции. Изменения тегов
+Журнал принадлежит владельцу изменённой операции или проекта. Создание, редактирование, архивация, восстановление и удаление проекта записываются в журнал; привязка и открепление отражаются в изменениях начисления. Изменения тегов
 и позиций чека входят в запись операции даже при неизменных сумме и описании.
 Исторические записи об удалённых из приложения месячных бюджетах остаются в журнале.
 
@@ -232,7 +248,7 @@ PATCH /auth/v1/admin/users/{userId}
 ChangeLog
 ├── Id                 Guid
 ├── UserId             Guid
-├── EntityType         string       "Accrual" | ...
+├── EntityType         string       "Accrual" | "Project" | ...
 ├── EntityId           Guid
 ├── Action             string       "Create" | "Update" | "Delete"
 ├── Timestamp          DateTimeOffset
@@ -367,7 +383,7 @@ public async Task<IActionResult> Create(
 | Rich Domain Model   | Бизнес-методы в entity, не в сервисах                        |
 | Outbox/Inbox        | См. примечание ниже — на M3 сообщения публикуются после коммита, durable Postgres-outbox отложен |
 | Idempotency         | `Idempotency-Key` header → хранится в БД, дедупликация       |
-| Optimistic Locking  | `xmin` на Accrual и UserProfile                              |
+| Optimistic Locking  | `xmin` на Accrual, Project и UserProfile                              |
 | Идентификаторы (PK) | **GUID v7** (`Guid.CreateVersion7()`, .NET 9+), генерация app-side — упорядоченность для локальности B-tree индекса |
 
 ### Аутентификация через Supabase GoTrue
@@ -414,8 +430,8 @@ POST  http://localhost:9999/auth/v1/logout                      logout
   в одной транзакции с изменениями операции. После завершения запроса сохраняются
   статус, JSON и `Location`. Повторить запрос нужно с теми же параметрами и телом
   (JSON сравнивается побайтово, для форм учитываются поля и файлы).
-  При изменении запроса или пока результат неизвестен сервер возвращает HTTP 409.
-  Это касается и ключей без отпечатка запроса, оставшихся до миграции `HardenIdempotency`.
+  При изменении запроса, смене роли пользователя или пока результат неизвестен сервер возвращает HTTP 409.
+  Ключи с отпечатком прежней версии также возвращают 409 до истечения резервации.
   SPA создаёт UUID на каждое действие. При потере ответа клиент делает до двух повторов
   с прежним ключом, если пользователь не сменился. При HTTP 409 заголовок
   `Idempotency-Status: pending` отличает незавершённый повтор от другого конфликта.
@@ -434,16 +450,18 @@ POST  http://localhost:9999/auth/v1/logout                      logout
 **Основные эндпоинты (.NET API — auth endpoints исключены, они обслуживаются GoTrue):**
 
 ```
-GET    /api/v1/accruals           ?page,limit,dateFrom,dateTo,categoryId,amountMin,amountMax,type
+GET    /api/v1/accruals           ?page,pageSize,dateFrom,dateTo,categoryId,amountMin,amountMax,type,projectId,withoutProject
 POST   /api/v1/accruals
 GET    /api/v1/accruals/{id}
 PUT    /api/v1/accruals/{id}
 DELETE /api/v1/accruals/{id}
+PUT    /api/v1/accruals/{id}/project      привязать или открепить
+PUT    /api/v1/accruals/bulk/project      массовая атомарная привязка или открепление
 
 POST   /api/v1/accruals/scan-qr           сканирование QR → создание Accrual + постановка в FIFO-очередь чека
 GET    /api/v1/accruals/{id}/receipt-status   статус подгрузки состава чека (Pending|Queued|Fetched|Failed|RetryLimit + позиция в очереди)
 
-POST   /api/v1/accruals/import            АСИНХРОННЫЙ импорт из ФНС JSON → { jobId } (202 Accepted)
+POST   /api/v1/accruals/import            АСИНХРОННЫЙ импорт Excel (.xlsx) из ФНС → { jobId } (202 Accepted)
 POST   /api/v1/accruals/export            АСИНХРОННЫЙ экспорт в CSV (применяет фильтры) → { jobId } (202 Accepted)
 
 GET    /api/v1/jobs/{id}                  статус фоновой задачи (Pending|Running|Done|Failed + progress)
@@ -454,6 +472,15 @@ POST   /api/v1/categories
 PUT    /api/v1/categories/{id}
 DELETE /api/v1/categories/{id}
 
+GET    /api/v1/projects                  ?page,pageSize,isArchived
+POST   /api/v1/projects
+GET    /api/v1/projects/{id}
+PUT    /api/v1/projects/{id}
+PUT    /api/v1/projects/{id}/archive
+PUT    /api/v1/projects/{id}/restore
+DELETE /api/v1/projects/{id}
+GET    /api/v1/projects/{id}/summary
+
 GET    /api/v1/dashboard/summary
 GET    /api/v1/dashboard/expenses-by-category   ?year,month
 GET    /api/v1/dashboard/monthly-dynamics       ?months=6
@@ -462,6 +489,43 @@ GET    /api/v1/dashboard/top-categories         ?limit=5
 GET    /api/v1/changelog                 ?entityType,page,limit
 ```
 
+Список начислений, все четыре метода Dashboard и экспорт CSV принимают `projectId`
+или `withoutProject=true`. Если передать оба параметра одновременно, API вернёт 400.
+Без фильтра сохраняется общая статистика. Сводка проекта учитывает доходы, расходы
+и возвраты с `IncludeInStats = true` за всё время, включая операции вне дат поездки.
+
+В запросах на изменение данных можно передать заголовок `Idempotency-Key`.
+
+```http
+POST /api/v1/projects
+Content-Type: application/json
+
+{"name":"Japan 2027","description":"Trip expenses","defaultCurrency":"JPY","defaultExchangeRate":0.6}
+
+PUT /api/v1/accruals/018f0000-0000-7000-8000-000000000002/project
+Content-Type: application/json
+
+{"projectId":"018f0000-0000-7000-8000-000000000001"}
+
+PUT /api/v1/accruals/018f0000-0000-7000-8000-000000000002/project
+Content-Type: application/json
+
+{"projectId":null}
+
+PUT /api/v1/accruals/bulk/project
+Content-Type: application/json
+
+{"accrualIds":["018f0000-0000-7000-8000-000000000002"],"projectId":null}
+```
+
+В специальном PUT поле `projectId` обязательно, `null` снимает связь. В полном
+`PUT /accruals/{id}` пропуск поля сохраняет связь, а явный `null` снимает её.
+При создании начисления и сканировании QR можно указать `projectId`; фоновая
+загрузка чека сохраняет привязку. Импорт принимает необязательное поле `projectId`
+в multipart-форме вместе с `.xlsx`: привязываются только новые операции, дубликаты
+не изменяются. Экспорт принимает фильтры проекта и включает `ProjectId`,
+`ProjectName` и `GroupId` в CSV. OpenAPI `/openapi/v1.json` содержит примеры
+создания проекта и индивидуальной и массовой привязки/открепления.
 ### Интеграция с ПроверкаЧека
 
 ```
@@ -858,7 +922,7 @@ jobs:
 
 ### Epic 5: Месячные бюджеты (функция удалена)
 
-**Story 5.1: Бюджеты**
+**Story 5.1: Бюджеты (исторические задачи; функция удалена в Story 5.2)**
 - [x] T5.1.1 Budget entity + миграция + seed 3 бюджета
 - [x] T5.1.2 CRUD эндпоинты /api/v1/budgets с FluentValidation
 - [x] T5.1.3 GET /budgets/progress — расчёт процента расхода бюджета
@@ -1041,15 +1105,15 @@ API отдаёт подсказки для предзаполнения форм
 - [x] T12.7.5 Проверять права доступа к статистике до выдачи данных из кеша. Учитывать изменения, внесённые администратором от имени владельца.
 
 **Story 12.8: Тестирование и документация**
-- [ ] T12.8.1 Покрыть доменные правила модульными тестами. Проверить согласованность `IsArchived` и `ArchivedAt` при создании, архивации, повторном запросе, восстановлении и новой архивации после восстановления.
-- [ ] T12.8.2 Проверить валидацию и сохранение подсказок, проект без подсказок, ввод другой валюты и сохранение исходных курсов после редактирования проекта.
-- [ ] T12.8.3 Проверить миграцию, CRUD, конкурентные изменения и сохранность начислений после удаления проекта на PostgreSQL через Testcontainers.
-- [ ] T12.8.4 Проверить права пользователя и администратора, включая попытки связать начисление и проект разных владельцев.
-- [ ] T12.8.5 Проверить атомарность и идемпотентность массовых операций.
-- [ ] T12.8.6 Проверить фильтры и статистику поездки за несколько месяцев с разными валютами, возвратами и исключёнными из статистики операциями.
-- [ ] T12.8.7 Проверить изоляцию и инвалидацию кеша при переносе начислений и удалении проекта.
-- [ ] T12.8.8 Проверить независимость `GroupId` и `ProjectId`, сохранение привязок при обработке QR, импорте и экспорте.
-- [ ] T12.8.9 Обновить описание реализованной модели, API и примеры запросов в `ARCHITECTURE.md` и OpenAPI.
+- [x] T12.8.1 Покрыть доменные правила модульными тестами. Проверить согласованность `IsArchived` и `ArchivedAt` при создании, архивации, повторном запросе, восстановлении и новой архивации после восстановления.
+- [x] T12.8.2 Проверить валидацию и сохранение подсказок, проект без подсказок, ввод другой валюты и сохранение исходных курсов после редактирования проекта.
+- [x] T12.8.3 Проверить миграцию, CRUD, конкурентные изменения и сохранность начислений после удаления проекта на PostgreSQL через Testcontainers.
+- [x] T12.8.4 Проверить права пользователя и администратора, включая попытки связать начисление и проект разных владельцев.
+- [x] T12.8.5 Проверить атомарность и идемпотентность массовых операций.
+- [x] T12.8.6 Проверить фильтры и статистику поездки за несколько месяцев с разными валютами, возвратами и исключёнными из статистики операциями.
+- [x] T12.8.7 Проверить изоляцию и инвалидацию кеша при переносе начислений и удалении проекта.
+- [x] T12.8.8 Проверить независимость `GroupId` и `ProjectId`, сохранение привязок при обработке QR, импорте и экспорте.
+- [x] T12.8.9 Обновить описание реализованной модели, API и примеры запросов в `ARCHITECTURE.md` и OpenAPI.
 
 ---
 
@@ -1091,15 +1155,17 @@ API отдаёт подсказки для предзаполнения форм
 - ⚠️ **На будущее — переход на асимметричную подпись (RS256/ES256):** сейчас HS256 + общий секрет в конфиге обеих сторон. Опционально перейти на асимметричные ключи GoTrue: приватный ключ только у GoTrue, публичный — в `/.well-known/jwks.json`, а `JwtBearer` валидирует через `Authority`/`MetadataAddress` (авто-загрузка и кэш JWKS). Плюсы: ротация ключей без передеплоя API, секрет не хранится на бэкенде. Минусы: сетевая зависимость от GoTrue при старте/refresh метаданных, чуть сложнее локалка. Пока остаёмся на HS256.
 
 ### 11.2 Изоляция данных — global query filters (H2)
-- На всех сущностях с `UserId` (Accrual, Receipt, Category, ChangeLog, BackgroundTask) — **EF Core global query filter** `e => _currentUser.IsAdmin || e.UserId == _currentUser.UserId`.
+- На всех сущностях с `UserId` (Accrual, Receipt, Category, Project, ChangeLog, BackgroundTask) — **EF Core global query filter** `e => _currentUser.IsAdmin || e.UserId == _currentUser.UserId`.
 - Изоляция работает по умолчанию; ручной `WHERE UserId` больше не требуется и не должен дублироваться.
 - Админ-сценарии — явный `IgnoreQueryFilters()` там, где это намеренно.
+- Владелец проекта и начисления должен совпадать даже для администратора; перед чтением сводки проверяются права. Администратор может создать проект для выбранного существующего пользователя.
 - `Receipt` получил собственный `UserId` (C4) — прямой доступ к чеку/составу больше не зависит от джойна с Accrual.
 
 ### 11.3 Производительность чтения < 1 c (M1, H3)
 - Индексы: `(UserId, Date DESC)` для ленты начислений; индексы по столбцам фильтров (`CategoryId`, `Type`, `Amount`).
+- Для проектов: `(UserId, IsArchived)`; для начислений сохранены оба индекса `(ProjectId, Date)` и `(UserId, ProjectId, Date)` для запросов администратора и владельца.
 - Чтение — **проекция в DTO через `.Select()`** прямо в SQL, без загрузки графов и без N+1 на тегах/категориях.
-- Дашборд: агрегаты считаются в БД (`GROUP BY`), кэшируются в FusionCache (TTL 5 мин). **Ключи кэша включают `UserId`** (`dashboard:summary:{userId}:{period}`) — нет утечки агрегатов между юзерами. Инвалидация ключей юзера при изменении его начислений. Защита от cache stampede — встроенная в FusionCache.
+- Дашборд: агрегаты считаются в БД (`GROUP BY`), кэшируются в FusionCache (TTL 5 мин). Например, ключ сводки имеет формат `dashboard:summary:{year}-{month}:{callerId}:{role}:{filter}`, где фильтр — `all`, `without-project` или `project:{projectId}`. Для конкретного проекта тег инвалидации соответствует владельцу проекта, в том числе при запросе администратора. Администраторские выборки без `projectId` (включая `withoutProject`) обходят кеш, поскольку они могут охватывать данные нескольких владельцев. После фиксации переноса, открепления, удаления проекта или изменения начисления инвалидируются сводки владельца, включая оба проекта при переносе. Защита от cache stampede — встроенная в FusionCache.
 
 ### 11.4 Очередь подгрузки чеков (C1, H1, H4, M2, M3)
 См. §4 «Интеграция с ПроверкаЧека». Кратко: глобальная FIFO-очередь `receipts`, 1 воркер (последовательно), round-robin между юзерами, per-user дневной cap, Redis-счётчик 15/день с **fail-closed**, идемпотентная джоба, DLQ + статус `RetryLimit`, статус для юзера через `GET /accruals/{id}/receipt-status`.

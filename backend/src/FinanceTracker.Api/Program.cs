@@ -74,7 +74,7 @@ builder.Services.AddControllers(options =>
 
 // OpenAPI document "v1" — matches the URL-segment API version (/api/v1).
 // Additional versions register their own document (e.g. AddOpenApi("v2")).
-builder.Services.AddOpenApi("v1");
+ProjectExamplesTransformer.Configure(builder.Services);
 
 var app = builder.Build();
 

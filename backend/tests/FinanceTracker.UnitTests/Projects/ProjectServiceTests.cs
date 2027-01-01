@@ -48,7 +48,7 @@ public sealed class ProjectServiceTests
         await using (var seed = Context(name, new User(Owner, true)))
         {
             seed.Projects.AddRange(project, other);
-            await seed.SaveChangesAsync();
+            await new UnitOfWork(seed).SaveChangesAsync();
         }
         var users = Mock.Of<IUserExistence>();
         var cache = new Mock<IDashboardCache>();
@@ -87,7 +87,7 @@ public sealed class ProjectServiceTests
         {
             seed.Projects.Add(project);
             seed.Accruals.Add(accrual);
-            await seed.SaveChangesAsync();
+            await new UnitOfWork(seed).SaveChangesAsync();
         }
         var cache = new Mock<IDashboardCache>();
         await using var db = Context(name, new User(Other, true));
