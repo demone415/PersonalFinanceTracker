@@ -1,4 +1,5 @@
 using FinanceTracker.Application.Features.Accruals;
+using FinanceTracker.Application.Features.Dashboard;
 using FinanceTracker.Application.Features.Projects;
 using Microsoft.AspNetCore.Authorization;
 using Microsoft.AspNetCore.Mvc;
@@ -16,6 +17,10 @@ public sealed class ProjectsController : ControllerBase
 
     [HttpGet("{id:guid}")]
     public Task<ProjectDto> GetById(Guid id, [FromServices] ProjectService service, CancellationToken ct) => service.GetByIdAsync(id, ct);
+
+    [HttpGet("{id:guid}/summary")]
+    public Task<ProjectSummaryDto> GetSummary(Guid id, [FromServices] DashboardService service, CancellationToken ct) =>
+        service.GetProjectSummaryAsync(id, ct);
 
     [HttpPost]
     public async Task<ActionResult<ProjectDto>> Create([FromBody] CreateProjectRequest request,
