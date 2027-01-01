@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20270101103212_ArchiveMonthlyBudgets";
+    public override string LastMigrationId => "20270101103602_AddProjects";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -65,6 +65,9 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.Property<bool>("IncludeInStats")
                     .HasColumnType("boolean");
 
+                b.Property<Guid?>("ProjectId")
+                    .HasColumnType("uuid");
+
                 b.Property<Guid?>("ReceiptId")
                     .HasColumnType("uuid");
 
@@ -90,6 +93,10 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .IsUnique();
 
                 b.HasIndex("Type");
+
+                b.HasIndex("ProjectId", "Date");
+
+                b.HasIndex("UserId", "ProjectId", "Date");
 
                 b.HasIndex("UserId", "Date");
 
@@ -387,6 +394,70 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("idempotency_records", "public");
             });
 
+        modelBuilder.Entity("FinanceTracker.Domain.Entities.Project", b =>
+            {
+                b.Property<Guid>("Id")
+                    .HasColumnType("uuid");
+
+                b.Property<DateTimeOffset?>("ArchivedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Color")
+                    .HasMaxLength(7)
+                    .HasColumnType("character varying(7)");
+
+                b.Property<DateTimeOffset>("CreatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("DefaultCurrency")
+                    .HasMaxLength(3)
+                    .HasColumnType("character varying(3)");
+
+                b.Property<decimal?>("DefaultExchangeRate")
+                    .HasPrecision(18, 6)
+                    .HasColumnType("numeric(18,6)");
+
+                b.Property<string>("Description")
+                    .HasMaxLength(1000)
+                    .HasColumnType("character varying(1000)");
+
+                b.Property<DateTimeOffset?>("EndDate")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<string>("Icon")
+                    .HasMaxLength(64)
+                    .HasColumnType("character varying(64)");
+
+                b.Property<bool>("IsArchived")
+                    .HasColumnType("boolean");
+
+                b.Property<string>("Name")
+                    .IsRequired()
+                    .HasMaxLength(150)
+                    .HasColumnType("character varying(150)");
+
+                b.Property<DateTimeOffset?>("StartDate")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<DateTimeOffset>("UpdatedAt")
+                    .HasColumnType("timestamp with time zone");
+
+                b.Property<Guid>("UserId")
+                    .HasColumnType("uuid");
+
+                b.Property<uint>("xmin")
+                    .IsConcurrencyToken()
+                    .ValueGeneratedOnAddOrUpdate()
+                    .HasColumnType("xid")
+                    .HasColumnName("xmin");
+
+                b.HasKey("Id");
+
+                b.HasIndex("UserId", "IsArchived");
+
+                b.ToTable("projects", "public");
+            });
+
         modelBuilder.Entity("FinanceTracker.Domain.Entities.Receipt", b =>
             {
                 b.Property<Guid>("Id")
@@ -547,7 +618,15 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("FinanceTracker.Domain.Entities.Accrual", "ReceiptId")
                     .OnDelete(DeleteBehavior.SetNull);
 
+                b.HasOne("FinanceTracker.Domain.Entities.Project", "Project")
+                    .WithMany()
+                    .HasForeignKey("UserId", "ProjectId")
+                    .HasPrincipalKey("UserId", "Id")
+                    .OnDelete(DeleteBehavior.NoAction);
+
                 b.Navigation("Category");
+
+                b.Navigation("Project");
 
                 b.Navigation("Receipt");
             });

@@ -29,6 +29,16 @@ internal sealed class AccrualConfiguration : IEntityTypeConfiguration<Accrual>
         builder.HasIndex(a => a.CategoryId);
         builder.HasIndex(a => a.Type);
         builder.HasIndex(a => a.GroupId);
+        builder.HasIndex(a => new { a.ProjectId, a.Date });
+        builder.HasIndex(a => new { a.UserId, a.ProjectId, a.Date });
+
+        // The owner participates in the FK so even an administrator or a
+        // background processor cannot link records belonging to different users.
+        builder.HasOne(a => a.Project)
+            .WithMany()
+            .HasForeignKey(a => new { a.UserId, a.ProjectId })
+            .HasPrincipalKey(p => new { p.UserId, p.Id })
+            .OnDelete(DeleteBehavior.NoAction);
 
         builder.HasMany(a => a.Tags)
             .WithOne()

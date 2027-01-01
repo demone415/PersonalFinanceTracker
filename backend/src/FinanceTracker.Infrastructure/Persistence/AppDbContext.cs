@@ -19,6 +19,7 @@ public class AppDbContext(DbContextOptions<AppDbContext> options, ICurrentUserSe
     public DbSet<UserProfile> UserProfiles => Set<UserProfile>();
     public DbSet<Category> Categories => Set<Category>();
     public DbSet<Accrual> Accruals => Set<Accrual>();
+    public DbSet<Project> Projects => Set<Project>();
     public DbSet<AccrualTag> AccrualTags => Set<AccrualTag>();
     public DbSet<Receipt> Receipts => Set<Receipt>();
     public DbSet<ReceiptItem> ReceiptItems => Set<ReceiptItem>();

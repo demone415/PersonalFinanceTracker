@@ -16,12 +16,14 @@ public class Accrual : IUserOwnedEntity
     public string? Description { get; private set; }
     public bool IncludeInStats { get; private set; }
     public Guid? GroupId { get; private set; }
+    public Guid? ProjectId { get; private set; }
     public Guid? ReceiptId { get; private set; }
     public DateTimeOffset CreatedAt { get; private set; }
 
     // Navigation
     public Category? Category { get; private set; }
     public Receipt? Receipt { get; private set; }
+    public Project? Project { get; private set; }
 
     /// <summary>
     /// Amount expressed in the user's base currency (Epic 8, T8.1.4). The
@@ -94,6 +96,25 @@ public class Accrual : IUserOwnedEntity
     }
 
     public void SetReceipt(Guid receiptId) => ReceiptId = receiptId;
+
+    public void AssignProject(Project project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        if (project.UserId != UserId)
+            throw new ArgumentException("The project and accrual must have the same owner.", nameof(project));
+        if (ProjectId == project.Id)
+            return;
+        if (project.IsArchived)
+            throw new InvalidOperationException("Cannot assign an archived project.");
+        ProjectId = project.Id;
+        Project = project;
+    }
+
+    public void RemoveProject()
+    {
+        ProjectId = null;
+        Project = null;
+    }
 
     /// <summary>
     /// Refreshes a QR-scanned accrual once its receipt has been fetched: swaps the
