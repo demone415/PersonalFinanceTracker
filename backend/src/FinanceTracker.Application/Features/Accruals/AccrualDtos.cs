@@ -100,7 +100,9 @@ public sealed record AccrualFilterRequest(
     Guid? CategoryId = null,
     decimal? AmountMin = null,
     decimal? AmountMax = null,
-    AccrualType? Type = null);
+    AccrualType? Type = null,
+    Guid? ProjectId = null,
+    bool WithoutProject = false);
 
 // Receipt DTOs
 public sealed record ReceiptDto(

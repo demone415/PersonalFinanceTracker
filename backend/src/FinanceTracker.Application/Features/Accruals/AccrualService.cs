@@ -1,5 +1,6 @@
 using FinanceTracker.Application.Common.Exceptions;
 using FinanceTracker.Application.Common.Interfaces;
+using FinanceTracker.Application.Features.Projects;
 using FinanceTracker.Domain.Entities;
 using Microsoft.EntityFrameworkCore;
 using Microsoft.Extensions.Logging;
@@ -21,7 +22,7 @@ public sealed class AccrualService(
         AccrualFilterRequest filter,
         CancellationToken cancellationToken = default)
     {
-        var query = db.Accruals.AsQueryable();
+        var query = ProjectFilter.Apply(db.Accruals.AsQueryable(), filter.ProjectId, filter.WithoutProject);
 
         if (filter.DateFrom.HasValue)
             query = query.Where(a => a.Date >= filter.DateFrom.Value);
