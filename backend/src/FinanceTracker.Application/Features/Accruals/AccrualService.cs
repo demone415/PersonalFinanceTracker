@@ -58,7 +58,9 @@ public sealed class AccrualService(
                 a.Category != null ? a.Category.Icon : null,
                 a.Description,
                 a.IncludeInStats,
-                a.Tags.Select(t => t.Tag).ToList()))
+                a.Tags.Select(t => t.Tag).ToList(),
+                a.ProjectId,
+                a.Project != null && a.Project.UserId == a.UserId ? a.Project.Name : null))
             .ToListAsync(cancellationToken);
 
         return new PagedResult<AccrualListItemDto>(items, page, pageSize, totalCount);
@@ -69,6 +71,7 @@ public sealed class AccrualService(
         var a = await db.Accruals
             .Include(x => x.Tags)
             .Include(x => x.Category)
+            .Include(x => x.Project)
             .FirstOrDefaultAsync(x => x.Id == id, cancellationToken)
             ?? throw new NotFoundException(nameof(Accrual), id);
 
@@ -98,6 +101,9 @@ public sealed class AccrualService(
             request.GroupId,
             request.ExchangeRate);
 
+        if (request.ProjectId is { } projectId)
+            accrual.AssignProject(await FindProjectAsync(projectId, [accrual], cancellationToken));
+
         if (request.Tags is { Count: > 0 })
             accrual.SetTags(request.Tags);
 
@@ -119,6 +125,10 @@ public sealed class AccrualService(
         await EnsureExchangeRateForForeignCurrencyAsync(
             accrual.UserId, request.Currency, request.ExchangeRate, cancellationToken);
 
+        Project? project = null;
+        if (request.HasProjectId && request.ProjectId is { } projectId)
+            project = await FindProjectAsync(projectId, [accrual], cancellationToken);
+
         accrual.Update(
             request.Amount,
             request.Date,
@@ -131,10 +141,59 @@ public sealed class AccrualService(
             request.ExchangeRate);
 
         accrual.SetTags(request.Tags ?? []);
+        if (request.HasProjectId)
+            ApplyProject(accrual, project);
 
         await unitOfWork.SaveChangesAsync(cancellationToken);
         await dashboardCache.InvalidateAfterCommitAsync(accrual.UserId, logger);
         return await GetByIdAsync(accrual.Id, cancellationToken);
+    }
+
+    public async Task SetProjectAsync(Guid id, SetAccrualProjectRequest request, CancellationToken cancellationToken = default)
+    {
+        var accrual = await LoadOwnedAsync(id, cancellationToken);
+        var project = request.ProjectId is { } projectId
+            ? await FindProjectAsync(projectId, [accrual], cancellationToken) : null;
+        ApplyProject(accrual, project);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        await dashboardCache.InvalidateAfterCommitAsync(accrual.UserId, logger);
+    }
+
+    public async Task SetProjectsAsync(BulkAccrualProjectRequest request, CancellationToken cancellationToken = default)
+    {
+        if (request.AccrualIds is not { Count: > 0 })
+            throw new ValidationException("Provide at least one accrual ID.");
+        var ids = request.AccrualIds.Distinct().ToArray();
+        var accruals = await db.Accruals.Where(a => ids.Contains(a.Id)).ToListAsync(cancellationToken);
+        var accessible = accruals.Where(a => currentUser.IsAdmin || a.UserId == currentUser.UserId)
+            .Select(a => a.Id).ToHashSet();
+        var inaccessible = ids.FirstOrDefault(id => !accessible.Contains(id));
+        if (accessible.Count != ids.Length)
+            throw new NotFoundException(nameof(Accrual), inaccessible);
+        var project = request.ProjectId is { } projectId
+            ? await FindProjectAsync(projectId, accruals, cancellationToken) : null;
+        foreach (var accrual in accruals)
+            ApplyProject(accrual, project);
+        await unitOfWork.SaveChangesAsync(cancellationToken);
+        foreach (var ownerId in accruals.Select(a => a.UserId).Distinct())
+            await dashboardCache.InvalidateAfterCommitAsync(ownerId, logger);
+    }
+
+    private async Task<Project> FindProjectAsync(Guid projectId, IReadOnlyCollection<Accrual> accruals, CancellationToken cancellationToken)
+    {
+        var project = await db.Projects.FirstOrDefaultAsync(p => p.Id == projectId, cancellationToken)
+            ?? throw new NotFoundException(nameof(Project), projectId);
+        if (accruals.Any(a => a.UserId != project.UserId))
+            throw new NotFoundException(nameof(Project), projectId);
+        if (project.IsArchived && accruals.Any(a => a.ProjectId != projectId))
+            throw new ValidationException("Cannot assign an archived project.");
+        return project;
+    }
+
+    private static void ApplyProject(Accrual accrual, Project? project)
+    {
+        if (project is null) accrual.RemoveProject();
+        else accrual.AssignProject(project);
     }
 
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken = default)
@@ -312,7 +371,9 @@ public sealed class AccrualService(
         a.GroupId,
         a.ReceiptId,
         a.Tags.Select(t => t.Tag).ToList(),
-        a.CreatedAt);
+        a.CreatedAt,
+        a.ProjectId,
+        a.Project?.UserId == a.UserId ? a.Project.Name : null);
 
     private static ReceiptDto ToReceiptDto(Receipt r) => new(
         r.Id,

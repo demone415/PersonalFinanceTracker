@@ -70,12 +70,43 @@ public partial class _20270101103602_AddProjects : Migration
             ALTER TABLE public.accruals ADD CONSTRAINT "FK_accruals_projects_UserId_ProjectId"
                 FOREIGN KEY ("UserId", "ProjectId") REFERENCES public.projects ("UserId", "Id")
                 ON DELETE SET NULL ("ProjectId");
+
+            CREATE FUNCTION public.check_accrual_project_active() RETURNS trigger
+            LANGUAGE plpgsql AS $function$
+            DECLARE project_archived boolean;
+            BEGIN
+                IF NEW."ProjectId" IS NULL THEN RETURN NEW; END IF;
+                IF TG_OP = 'UPDATE' THEN
+                    IF NEW."ProjectId" IS NOT DISTINCT FROM OLD."ProjectId" THEN RETURN NEW; END IF;
+                END IF;
+
+                -- FOR SHARE serializes assignment with archive/restore and delete.
+                -- Missing or mismatched owners are handled by the composite FK.
+                SELECT p."IsArchived" INTO project_archived
+                FROM public.projects AS p
+                WHERE p."UserId" = NEW."UserId" AND p."Id" = NEW."ProjectId"
+                FOR SHARE;
+                IF project_archived THEN
+                    RAISE EXCEPTION USING ERRCODE = '23514',
+                        CONSTRAINT = 'CK_accruals_project_active',
+                        MESSAGE = 'Cannot assign an archived project.';
+                END IF;
+                RETURN NEW;
+            END;
+            $function$;
+            CREATE TRIGGER trg_accrual_project_active
+                BEFORE INSERT OR UPDATE OF "ProjectId" ON public.accruals
+                FOR EACH ROW EXECUTE FUNCTION public.check_accrual_project_active();
             """);
     }
 
     /// <inheritdoc />
     protected override void Down(MigrationBuilder migrationBuilder)
     {
+        migrationBuilder.Sql("""
+            DROP TRIGGER IF EXISTS trg_accrual_project_active ON public.accruals;
+            DROP FUNCTION IF EXISTS public.check_accrual_project_active();
+            """);
         migrationBuilder.DropForeignKey(
             name: "FK_accruals_projects_UserId_ProjectId",
             schema: "public",

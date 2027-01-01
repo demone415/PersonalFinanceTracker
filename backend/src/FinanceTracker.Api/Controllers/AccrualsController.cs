@@ -48,6 +48,22 @@ public sealed class AccrualsController : ControllerBase
         CancellationToken cancellationToken) =>
         service.UpdateAsync(id, request, cancellationToken);
 
+    [HttpPut("{id:guid}/project")]
+    public async Task<IActionResult> SetProject(Guid id, [FromBody] SetAccrualProjectRequest request,
+        [FromServices] AccrualService service, CancellationToken cancellationToken)
+    {
+        await service.SetProjectAsync(id, request, cancellationToken);
+        return NoContent();
+    }
+
+    [HttpPut("bulk/project")]
+    public async Task<IActionResult> SetProjects([FromBody] BulkAccrualProjectRequest request,
+        [FromServices] AccrualService service, CancellationToken cancellationToken)
+    {
+        await service.SetProjectsAsync(request, cancellationToken);
+        return NoContent();
+    }
+
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(
         Guid id,
