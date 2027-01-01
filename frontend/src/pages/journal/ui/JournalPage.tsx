@@ -14,7 +14,6 @@ const PAGE_SIZE = 20
 const ENTITY_FILTERS: ReadonlyArray<{ value: string | undefined; label: string }> = [
   { value: undefined, label: 'Все' },
   { value: 'Accrual', label: 'Начисления' },
-  { value: 'MonthlyBudget', label: 'Бюджеты' },
 ]
 
 /** Action presentation: Russian label, icon, and accent class (icon backs the colour). */

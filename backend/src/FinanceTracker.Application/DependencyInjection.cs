@@ -1,5 +1,4 @@
 using FinanceTracker.Application.Features.Accruals;
-using FinanceTracker.Application.Features.Budgets;
 using FinanceTracker.Application.Features.Categories;
 using FinanceTracker.Application.Features.ChangeLog;
 using FinanceTracker.Application.Features.Dashboard;
@@ -22,7 +21,6 @@ public static class DependencyInjection
         services.AddValidatorsFromAssemblyContaining<CreateCategoryRequestValidator>();
 
         services.AddScoped<CategoryService>();
-        services.AddScoped<BudgetService>();
         services.AddScoped<AccrualService>();
         services.AddScoped<DashboardService>();
         services.AddScoped<ChangeLogService>();

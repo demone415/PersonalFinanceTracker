@@ -74,7 +74,6 @@ export function JobWatcher({ task }: { task: TrackedTask }) {
       // dashboard aggregates regardless of which route the user is currently on.
       void qc.invalidateQueries({ queryKey: ['accruals'] })
       void qc.invalidateQueries({ queryKey: ['dashboard'] })
-      void qc.invalidateQueries({ queryKey: ['budgets', 'progress'] })
       void jobApi
         .getResultJson<ImportSummary>(task.id)
         .then((summary) => {

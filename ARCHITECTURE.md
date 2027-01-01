@@ -12,7 +12,6 @@
 - Учёт начислений/расходов (Accruals) с ручным вводом или через сканирование QR-кода чека
 - Детализация покупок до позиций чека (из фискальных данных)
 - Дашборд с визуализацией расходов и динамики
-- Месячные бюджеты с прогресс-баром по категориям
 - Импорт из JSON-выгрузки приложения ФНС «Налоги ФЛ», экспорт в CSV
 - Мультивалютность и лог изменений
 - Многопользовательский режим с изоляцией данных
@@ -88,7 +87,6 @@ User (1) ───────────────────────�
                          ReceiptItem (N:1) ─── Category (N:N)
 
 User (1) ── (N) Category
-User (1) ── (N) MonthlyBudget ── (1) Category
 User (1) ── (N) ChangeLog
 ```
 
@@ -118,8 +116,7 @@ Accrual
 > операция уже в основной валюте, т.е. 1:1). Эквивалентное выражение продублировано
 > **во всех** местах агрегации, и они должны меняться синхронно: `DashboardService`
 > (summary, expenses-by-category, monthly-dynamics; top-categories наследует от
-> expenses-by-category) и `BudgetService.GetProgressAsync`. Лимиты бюджетов
-> считаются заданными в основной валюте. Основная валюта хранится в
+> expenses-by-category). Основная валюта хранится в
 > `UserProfile.Currency` и управляется через `GET`/`PUT /api/v1/profile`. Курсы
 > хранятся относительно основной валюты **на момент ввода**, поэтому смена основной
 > валюты позже не пересчитывает исторические записи. Курс **обязателен**, когда
@@ -175,18 +172,6 @@ Category
 └── IsSystem           bool
 ```
 
-### MonthlyBudget (месячный бюджет)
-```csharp
-MonthlyBudget
-├── Id                 Guid
-├── UserId             Guid
-├── CategoryId         Guid
-├── Year               int
-├── Month              int
-├── LimitAmount        decimal
-└── Currency           string
-```
-
 ### TaxationType (вид налогообложения)
 ```csharp
 public enum TaxationType
@@ -239,16 +224,15 @@ PATCH /auth/v1/admin/users/{userId}
 В seed-скрипте это выполняется при первом запуске.
 
 ### ChangeLog (лог изменений)
-Журнал принадлежит владельцу изменённой операции или бюджета. Изменения тегов
+Журнал принадлежит владельцу изменённой операции. Изменения тегов
 и позиций чека входят в запись операции даже при неизменных сумме и описании.
-При удалении категории сервис загружает связанные бюджеты, чтобы журнал
-зафиксировал каждое удаление до каскадного удаления в PostgreSQL.
+Исторические записи об удалённых из приложения месячных бюджетах остаются в журнале.
 
 ```csharp
 ChangeLog
 ├── Id                 Guid
 ├── UserId             Guid
-├── EntityType         string       "Accrual" | "MonthlyBudget" | ...
+├── EntityType         string       "Accrual" | ...
 ├── EntityId           Guid
 ├── Action             string       "Create" | "Update" | "Delete"
 ├── Timestamp          DateTimeOffset
@@ -311,7 +295,6 @@ FinanceTracker.slnx
 │   │       │   ├── AccrualValidator.cs
 │   │       │   └── AccrualDtos.cs
 │   │       ├── Categories/
-│   │       ├── Budgets/
 │   │       ├── Dashboard/
 │   │       ├── Receipts/
 │   │       ├── Import/
@@ -340,7 +323,6 @@ FinanceTracker.slnx
 │       │   └── V1/
 │       │       ├── AccrualsController.cs
 │       │       ├── CategoriesController.cs
-│       │       ├── BudgetsController.cs
 │       │       ├── DashboardController.cs
 │       │       └── ChangeLogController.cs
 │       ├── Middleware/
@@ -385,7 +367,7 @@ public async Task<IActionResult> Create(
 | Rich Domain Model   | Бизнес-методы в entity, не в сервисах                        |
 | Outbox/Inbox        | См. примечание ниже — на M3 сообщения публикуются после коммита, durable Postgres-outbox отложен |
 | Idempotency         | `Idempotency-Key` header → хранится в БД, дедупликация       |
-| Optimistic Locking  | `RowVersion` на Accrual, Budget                              |
+| Optimistic Locking  | `xmin` на Accrual и UserProfile                              |
 | Идентификаторы (PK) | **GUID v7** (`Guid.CreateVersion7()`, .NET 9+), генерация app-side — упорядоченность для локальности B-tree индекса |
 
 ### Аутентификация через Supabase GoTrue
@@ -472,12 +454,6 @@ POST   /api/v1/categories
 PUT    /api/v1/categories/{id}
 DELETE /api/v1/categories/{id}
 
-GET    /api/v1/budgets
-POST   /api/v1/budgets
-PUT    /api/v1/budgets/{id}
-DELETE /api/v1/budgets/{id}
-GET    /api/v1/budgets/progress           прогресс бюджетов за текущий месяц
-
 GET    /api/v1/dashboard/summary
 GET    /api/v1/dashboard/expenses-by-category   ?year,month
 GET    /api/v1/dashboard/monthly-dynamics       ?months=6
@@ -517,12 +493,10 @@ GET    /api/v1/changelog                 ?entityType,page,limit
 (`ReturnExpense`), `3` — доход (`Income`), `4` — возврат дохода (`ReturnIncome`).
 Тип ранее созданных операций автоматически не меняется, поскольку пользователь мог его отредактировать.
 
-**Валюты чеков и бюджетов.** QR содержит сумму в рублях. Если основная валюта
+**Валюты чеков.** QR содержит сумму в рублях. Если основная валюта
 отличается от RUB, `scan-qr` требует положительный `exchangeRate` за 1 RUB в основной
 валюте. Без курса запрос отклоняется до постановки в очередь. Для рублёвого профиля
-пересчёт не применяется. Лимиты бюджета задаются в основной валюте владельца.
-Для лимита в другой валюте `spentAmount`, `remainingAmount` и `percentage` возвращаются
-как `null`, пока пользователь не укажет новый лимит в текущей валюте.
+пересчёт не применяется.
 
 **Глобальная FIFO-очередь к провайдеру (C1 + H1):**
 - Все запросы состава чека идут через **одну общую FIFO-очередь**, обрабатываемую строго **последовательно** — выделенная Hangfire-очередь `receipts` с `WorkerCount = 1`. Провайдера не зовём параллельно.
@@ -572,14 +546,12 @@ src/
 │   ├── AccrualsPage/
 │   ├── AccrualDetailPage/
 │   ├── CategoriesPage/
-│   ├── BudgetsPage/
 │   ├── ChangeLogPage/
 │   └── LoginPage/
 │
 ├── widgets/                # Составные блоки (используют features)
 │   ├── AccrualList/
 │   ├── DashboardCharts/
-│   ├── BudgetProgressList/
 │   └── Navbar/
 │
 ├── features/               # Функциональные блоки с бизнес-логикой
@@ -588,14 +560,12 @@ src/
 │   ├── accrual-filter/
 │   ├── receipt-scan/       # QR сканирование
 │   ├── category-manage/
-│   ├── budget-manage/
 │   ├── import-export/
 │   └── auth/
 │
 ├── entities/               # Бизнес-сущности (типы, хуки запросов, карточки)
 │   ├── accrual/
 │   ├── category/
-│   ├── budget/
 │   └── receipt/
 │
 └── shared/                 # UI kit, утилиты, API клиент
@@ -649,8 +619,7 @@ src/
 | Элемент UI                       | Токен              |
 |----------------------------------|--------------------|
 | Доходы / положительный баланс    | `--success`        |
-| Расходы / превышение бюджета     | `--danger`         |
-| Прогресс бюджета (≥80%)          | `--warning`        |
+| Расходы                          | `--danger`         |
 | Статус «Ожидание» чека           | `--info`           |
 | Основная кнопка / ссылка         | `--primary`        |
 | Категория (дополнительный тон)   | `--secondary`      |
@@ -763,7 +732,7 @@ jobs:
 | 3 | AccrualType — тип Expense корректно учитывается в статистике   |
 | 4 | ReceiptFetchRateLimiter — превышение лимита 15 возвращает false|
 | 5 | Receipt retry schedule — правильно вычисляет NextFetchAt       |
-| 6 | BudgetProgressCalculator — прогресс рассчитывается верно       |
+| 6 | Accrual — пересчёт суммы в основную валюту по курсу ввода       |
 | 7 | DashboardQueryHandler — топ-5 категорий возвращает <= 5        |
 | 8 | Category validator — пустое имя не проходит                    |
 | 9 | CsvExporter — генерирует корректный CSV                        |
@@ -784,7 +753,6 @@ jobs:
 | Users       | 3      | `user@personal.ru` (user) / `user@family.ru` (user) / `admin@finance.ru` (admin) |
 | Categories  | 12     | Продукты, Транспорт, Кафе, Здоровье, ЖКХ, ...    |
 | Accruals    | 200+   | За последние 6 месяцев, оба пользователя          |
-| Budgets     | 3      | Для разных категорий                              |
 | Receipts    | 10+    | Привязаны к части транзакций                      |
 
 ---
@@ -888,7 +856,7 @@ jobs:
 
 ---
 
-### Epic 5: Месячные бюджеты
+### Epic 5: Месячные бюджеты (функция удалена)
 
 **Story 5.1: Бюджеты**
 - [x] T5.1.1 Budget entity + миграция + seed 3 бюджета
@@ -898,7 +866,9 @@ jobs:
 - [x] T5.1.5 Форма создания/редактирования бюджета
 
 **Story 5.2: Удаление бюджетов из приложения (отдельно от Epic 12)**
-- [ ] T5.2.1 Убрать месячные бюджеты из UI и API, подготовить миграцию БД с учётом существующих данных, обновить тесты и документацию.
+- [x] T5.2.1 Убрать месячные бюджеты из UI и API, подготовить миграцию БД с учётом существующих данных, обновить тесты и документацию.
+
+Миграция `ArchiveMonthlyBudgets` переименовывает таблицу в `public.monthly_budgets_archive`. Приложение больше не читает и не пополняет архив. Удаление категории сохраняет архивные строки, удаление аккаунта по-прежнему удаляет его данные. Перед откатом миграции нужно восстановить удалённые категории, на которые ссылается архив, иначе PostgreSQL не сможет вернуть внешний ключ.
 
 ---
 
@@ -944,14 +914,14 @@ jobs:
 - [x] T8.1.1 Поля Currency + ExchangeRate в Accrual entity
 - [x] T8.1.2 Выбор основной валюты в профиле пользователя (`UserProfile.Currency`, `GET`/`PUT /api/v1/profile`, страница «Настройки»)
 - [x] T8.1.3 Хранение курса на момент транзакции (`Accrual.ExchangeRate`; форма требует курс для иностранной валюты)
-- [x] T8.1.4 Конвертация в основную валюту во **всех** агрегатах — дашборд **и** прогресс бюджетов (`BudgetService.GetProgressAsync`); см. «Контракт агрегации по валюте» у Accrual
+- [x] T8.1.4 Конвертация в основную валюту во **всех** агрегатах дашборда; см. «Контракт агрегации по валюте» у Accrual
 - [ ] T8.1.5 (на потом) Автоподстановка курса из ЦБ РФ (cbr.ru) — заполнять `ExchangeRate` в форме автоматически по дате операции, с кэшем (FusionCache) и фолбэком на ручной ввод. Сейчас курс вводится только вручную
 
 ---
 
 ### Epic 9: Нефункциональные требования
 
-- [ ] T9.1 Seed-данные: 200+ транзакций, 12 категорий, 3 бюджета, 2 пользователя
+- [ ] T9.1 Seed-данные: 200+ транзакций, 12 категорий, 2 пользователя
 - [ ] T9.2 ≥10 unit тестов + ≥2 integration тестов
 - [ ] T9.3 GitHub Actions CI pipeline (lint + тесты)
 - [ ] T9.4 README.md с инструкцией по запуску
@@ -1121,7 +1091,7 @@ API отдаёт подсказки для предзаполнения форм
 - ⚠️ **На будущее — переход на асимметричную подпись (RS256/ES256):** сейчас HS256 + общий секрет в конфиге обеих сторон. Опционально перейти на асимметричные ключи GoTrue: приватный ключ только у GoTrue, публичный — в `/.well-known/jwks.json`, а `JwtBearer` валидирует через `Authority`/`MetadataAddress` (авто-загрузка и кэш JWKS). Плюсы: ротация ключей без передеплоя API, секрет не хранится на бэкенде. Минусы: сетевая зависимость от GoTrue при старте/refresh метаданных, чуть сложнее локалка. Пока остаёмся на HS256.
 
 ### 11.2 Изоляция данных — global query filters (H2)
-- На всех сущностях с `UserId` (Accrual, Receipt, Category, MonthlyBudget, ChangeLog, BackgroundTask) — **EF Core global query filter** `e => _currentUser.IsAdmin || e.UserId == _currentUser.UserId`.
+- На всех сущностях с `UserId` (Accrual, Receipt, Category, ChangeLog, BackgroundTask) — **EF Core global query filter** `e => _currentUser.IsAdmin || e.UserId == _currentUser.UserId`.
 - Изоляция работает по умолчанию; ручной `WHERE UserId` больше не требуется и не должен дублироваться.
 - Админ-сценарии — явный `IgnoreQueryFilters()` там, где это намеренно.
 - `Receipt` получил собственный `UserId` (C4) — прямой доступ к чеку/составу больше не зависит от джойна с Accrual.

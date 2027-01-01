@@ -8,7 +8,7 @@ namespace FinanceTracker.Application.Features.Export;
 /// One accrual flattened for CSV export. <see cref="AmountInBaseCurrency"/>
 /// follows the canonical currency-aggregation contract (a <c>null</c> rate ⇒ the
 /// row is already in the base currency, i.e. 1:1) — kept here so the export
-/// matches every dashboard/budget aggregate. See CLAUDE.md "Currency aggregation
+/// matches every dashboard aggregate. See CLAUDE.md "Currency aggregation
 /// contract".
 /// </summary>
 public sealed record AccrualExportRow(

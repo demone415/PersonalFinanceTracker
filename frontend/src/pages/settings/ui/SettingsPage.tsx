@@ -91,7 +91,7 @@ function ProfileForm({ profile }: { profile: Profile }) {
           </SelectContent>
         </Select>
         <p className="text-xs text-muted-foreground">
-          В этой валюте показываются дашборд и прогресс бюджетов. Суммы операций в
+          В этой валюте показываются дашборд. Суммы операций в
           других валютах пересчитываются по курсу, указанному при вводе.
         </p>
       </div>

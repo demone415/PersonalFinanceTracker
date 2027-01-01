@@ -1,6 +1,5 @@
 using FinanceTracker.Application.Common.Exceptions;
 using FinanceTracker.Application.Common.Interfaces;
-using FinanceTracker.Application.Features.Budgets;
 using FinanceTracker.Application.Features.Receipts;
 using FinanceTracker.Domain.Entities;
 using FinanceTracker.Domain.Enums;
@@ -13,7 +12,7 @@ using Moq;
 
 namespace FinanceTracker.UnitTests.Currency;
 
-public class ScanAndBudgetCurrencyTests
+public class ScanCurrencyTests
 {
     private static readonly Guid User = Guid.NewGuid();
     private static readonly Guid CategoryId = Guid.NewGuid();
@@ -104,22 +103,5 @@ public class ScanAndBudgetCurrencyTests
         var accrual = Assert.Single(db.Accruals);
         Assert.Null(accrual.ExchangeRate);
         Assert.Equal(100m, accrual.AmountInBaseCurrency);
-    }
-    [Fact]
-    public async Task BudgetRejectsNonBaseCurrencyAndOldBudgetHasNoProgress()
-    {
-        using var db = await ContextAsync("USD");
-        var service = new BudgetService(db, new UnitOfWork(db), db.CurrentUser);
-        await Assert.ThrowsAsync<ValidationException>(() => service.CreateAsync(new CreateBudgetRequest(CategoryId, 2026, 6, 100m, "RUB")));
-        var old = new MonthlyBudget(User, CategoryId, 2026, 6, 100m, "RUB");
-        db.MonthlyBudgets.Add(old);
-        db.Accruals.Add(new Accrual(User, 100m, new DateTimeOffset(2026, 6, 10, 0, 0, 0, TimeSpan.Zero), AccrualType.Expense, categoryId: CategoryId));
-        await new UnitOfWork(db).SaveChangesAsync();
-        var progress = Assert.Single(await service.GetProgressAsync(2026, 6));
-        Assert.Null(progress.SpentAmount); Assert.Null(progress.RemainingAmount); Assert.Null(progress.Percentage);
-        await Assert.ThrowsAsync<ValidationException>(() => service.UpdateAsync(old.Id, new UpdateBudgetRequest(100m, "RUB")));
-        await service.UpdateAsync(old.Id, new UpdateBudgetRequest(200m, "USD"));
-        var updated = Assert.Single(await service.GetProgressAsync(2026, 6));
-        Assert.Equal(100m, updated.SpentAmount); Assert.Equal(100m, updated.RemainingAmount); Assert.Equal(50d, updated.Percentage);
     }
 }

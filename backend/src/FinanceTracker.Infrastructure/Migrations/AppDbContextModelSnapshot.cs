@@ -16,7 +16,7 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
     // If you encounter a merge conflict in the line below, it means you need to
     // discard one of the migration branches and recreate its migrations on top of
     // the other branch. See https://aka.ms/efcore-docs-migrations-conflicts for more info.
-    public override string LastMigrationId => "20261230080455_PersistJobDispatchAndReceiptTiming";
+    public override string LastMigrationId => "20270101103212_ArchiveMonthlyBudgets";
 
     protected override void BuildModel(ModelBuilder modelBuilder)
     {
@@ -387,48 +387,6 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                 b.ToTable("idempotency_records", "public");
             });
 
-        modelBuilder.Entity("FinanceTracker.Domain.Entities.MonthlyBudget", b =>
-            {
-                b.Property<Guid>("Id")
-                    .HasColumnType("uuid");
-
-                b.Property<Guid>("CategoryId")
-                    .HasColumnType("uuid");
-
-                b.Property<string>("Currency")
-                    .IsRequired()
-                    .HasMaxLength(3)
-                    .HasColumnType("character varying(3)");
-
-                b.Property<decimal>("LimitAmount")
-                    .HasPrecision(18, 4)
-                    .HasColumnType("numeric(18,4)");
-
-                b.Property<int>("Month")
-                    .HasColumnType("integer");
-
-                b.Property<Guid>("UserId")
-                    .HasColumnType("uuid");
-
-                b.Property<int>("Year")
-                    .HasColumnType("integer");
-
-                b.Property<uint>("xmin")
-                    .IsConcurrencyToken()
-                    .ValueGeneratedOnAddOrUpdate()
-                    .HasColumnType("xid")
-                    .HasColumnName("xmin");
-
-                b.HasKey("Id");
-
-                b.HasIndex("CategoryId");
-
-                b.HasIndex("UserId", "CategoryId", "Year", "Month")
-                    .IsUnique();
-
-                b.ToTable("monthly_budgets", "public");
-            });
-
         modelBuilder.Entity("FinanceTracker.Domain.Entities.Receipt", b =>
             {
                 b.Property<Guid>("Id")
@@ -601,17 +559,6 @@ partial class AppDbContextModelSnapshot : ModelSnapshot
                     .HasForeignKey("AccrualId")
                     .OnDelete(DeleteBehavior.Cascade)
                     .IsRequired();
-            });
-
-        modelBuilder.Entity("FinanceTracker.Domain.Entities.MonthlyBudget", b =>
-            {
-                b.HasOne("FinanceTracker.Domain.Entities.Category", "Category")
-                    .WithMany()
-                    .HasForeignKey("CategoryId")
-                    .OnDelete(DeleteBehavior.Cascade)
-                    .IsRequired();
-
-                b.Navigation("Category");
             });
 
         modelBuilder.Entity("FinanceTracker.Domain.Entities.ReceiptItem", b =>
