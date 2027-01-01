@@ -11,5 +11,7 @@ export function useChangeLog(filter: ChangeLogFilter = {}) {
   return useQuery({
     queryKey: KEYS.listFiltered(filter),
     queryFn: () => changeLogApi.list(filter),
+    // A write or background import may have completed while the journal was closed.
+    staleTime: 0,
   })
 }

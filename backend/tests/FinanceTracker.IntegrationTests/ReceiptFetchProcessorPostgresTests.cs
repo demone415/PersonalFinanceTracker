@@ -104,6 +104,7 @@ public sealed class ReceiptFetchProcessorPostgresTests : IAsyncLifetime
                 run, new UnitOfWork(run), provider.Object, limiter.Object,
                 Mock.Of<IReceiptDeadLetterQueue>(),
                 Mock.Of<IReceiptFeatureGate>(g => g.IsScanningEnabled == true),
+                Mock.Of<IDashboardCache>(),
                 new FixedTimeProvider(Now),
                 NullLogger<ReceiptFetchProcessor>.Instance);
 

@@ -3,6 +3,7 @@ import { zodResolver } from '@hookform/resolvers/zod'
 import { Button } from '@/shared/ui/button'
 import { Input } from '@/shared/ui/input'
 import { Label } from '@/shared/ui/label'
+import { useSubmitGuard } from '@/shared/lib/use-submit-guard'
 import { IconPicker } from './IconPicker'
 import { ColorPicker } from './ColorPicker'
 import { categorySchema, type CategoryFormValues } from '../model/category-schema'
@@ -20,6 +21,7 @@ export function CategoryForm({
   onSubmit: (values: CategoryFormValues) => void
   onCancel: () => void
 }) {
+  const guardSubmit = useSubmitGuard(submitting)
   const {
     register,
     handleSubmit,
@@ -33,7 +35,7 @@ export function CategoryForm({
   const color = useWatch({ control, name: 'color' })
 
   return (
-    <form onSubmit={handleSubmit(onSubmit)} className="space-y-4" noValidate>
+    <form onSubmit={handleSubmit((values) => guardSubmit(() => onSubmit(values)))} className="space-y-4" noValidate>
       <div className="space-y-2">
         <Label htmlFor="name">Название</Label>
         <Input id="name" autoComplete="off" {...register('name')} />

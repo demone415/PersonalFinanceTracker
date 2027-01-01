@@ -30,7 +30,8 @@ public class ReceiptFetchProcessorTests
 
     private sealed class FixedTimeProvider(DateTimeOffset now) : TimeProvider
     {
-        public override DateTimeOffset GetUtcNow() => now;
+        public DateTimeOffset Now { get; set; } = now;
+        public override DateTimeOffset GetUtcNow() => Now;
     }
 
     private sealed class Harness
@@ -40,6 +41,8 @@ public class ReceiptFetchProcessorTests
         public Mock<IReceiptRateLimiter> RateLimiter { get; } = new(MockBehavior.Strict);
         public Mock<IReceiptDeadLetterQueue> DeadLetters { get; } = new();
         public Mock<IReceiptFeatureGate> FeatureGate { get; } = new();
+        public Mock<IDashboardCache> Cache { get; } = new();
+        public FixedTimeProvider Clock { get; } = new(Now);
         public ReceiptFetchProcessor Processor { get; }
 
         public Harness(string dbName, IReceiptProvider? provider = null)
@@ -58,7 +61,8 @@ public class ReceiptFetchProcessorTests
                 RateLimiter.Object,
                 DeadLetters.Object,
                 FeatureGate.Object,
-                new FixedTimeProvider(Now),
+                Cache.Object,
+                Clock,
                 NullLogger<ReceiptFetchProcessor>.Instance);
         }
 
@@ -251,6 +255,125 @@ public class ReceiptFetchProcessorTests
     }
 
     [Fact]
+    public async Task Retry_UsesFirstCallDeadline_AndRejectsEarlyJobsWithoutQuota()
+    {
+        var h = new Harness(nameof(Retry_UsesFirstCallDeadline_AndRejectsEarlyJobsWithoutQuota));
+        var receipt = h.SeedPending();
+        h.AllowQuota();
+        h.Provider.Setup(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ReceiptFetchResult.Failed(ReceiptFetchOutcome.NotYetAvailable));
+
+        await h.Processor.ProcessAsync(receipt.Id);
+        h.Clock.Now = Now.AddHours(5);
+        var early = await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(TimeSpan.FromHours(1), early.RetryDelay);
+        h.RateLimiter.Verify(r => r.TryAcquireAsync(UserId, It.IsAny<CancellationToken>()), Times.Once);
+        h.Clock.Now = Now.AddHours(8); // the second job runs late
+        var late = await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(TimeSpan.FromHours(16), late.RetryDelay);
+        Assert.Equal(Now.AddHours(24), h.Reload(receipt.Id).NextFetchAt);
+        Assert.Equal(Now, h.Reload(receipt.Id).FirstFetchAttemptAt);
+    }
+
+    [Fact]
+    public async Task SlowProviderCall_UsesCallStartRatherThanResponseTime()
+    {
+        var h = new Harness(nameof(SlowProviderCall_UsesCallStartRatherThanResponseTime));
+        var receipt = h.SeedPending();
+        h.AllowQuota();
+        h.Provider.Setup(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .Returns(() =>
+            {
+                h.Clock.Now = Now.AddHours(2);
+                return Task.FromResult(ReceiptFetchResult.Failed(ReceiptFetchOutcome.NotYetAvailable));
+            });
+        var result = await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(TimeSpan.FromHours(4), result.RetryDelay);
+        Assert.Equal(Now, h.Reload(receipt.Id).FirstFetchAttemptAt);
+        Assert.Equal(Now.AddHours(6), h.Reload(receipt.Id).NextFetchAt);
+    }
+
+    [Fact]
+    public async Task Retry_WhenNextDeadlineAlreadyPassed_RespectsProviderInterval()
+    {
+        var h = new Harness(nameof(Retry_WhenNextDeadlineAlreadyPassed_RespectsProviderInterval));
+        var receipt = h.SeedPending();
+        h.AllowQuota();
+        h.Provider.Setup(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ReceiptFetchResult.Failed(ReceiptFetchOutcome.NotYetAvailable));
+        await h.Processor.ProcessAsync(receipt.Id);
+        h.Clock.Now = Now.AddHours(30);
+        var result = await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(TimeSpan.FromMinutes(10), result.RetryDelay);
+        Assert.Equal(h.Clock.Now.AddMinutes(10), h.Reload(receipt.Id).NextFetchAt);
+        await h.Processor.ProcessAsync(receipt.Id);
+        h.RateLimiter.Verify(r => r.TryAcquireAsync(UserId, It.IsAny<CancellationToken>()), Times.Exactly(2));
+    }
+
+    [Fact]
+    public async Task LegacyReceipt_RespectsStoredDeadlineAndStartsConservativeNewOrigin()
+    {
+        var h = new Harness(nameof(LegacyReceipt_RespectsStoredDeadlineAndStartsConservativeNewOrigin));
+        var receipt = h.SeedPending();
+        receipt.RecordAttempt();
+        receipt.ScheduleNextAttempt(Now.AddHours(6));
+        await h.Db.SaveChangesAsync();
+        h.AllowQuota();
+        h.Provider.Setup(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ReceiptFetchResult.Failed(ReceiptFetchOutcome.NotYetAvailable));
+        await h.Processor.ProcessAsync(receipt.Id);
+        h.RateLimiter.Verify(r => r.TryAcquireAsync(UserId, It.IsAny<CancellationToken>()), Times.Never);
+        h.Clock.Now = Now.AddHours(6);
+        await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(h.Clock.Now, h.Reload(receipt.Id).FirstFetchAttemptAt);
+        Assert.Equal(h.Clock.Now.AddHours(24), h.Reload(receipt.Id).NextFetchAt);
+    }
+
+    [Fact]
+    public async Task QuotaDeferralBeforeFirstCall_DoesNotStartSchedule()
+    {
+        var h = new Harness(nameof(QuotaDeferralBeforeFirstCall_DoesNotStartSchedule));
+        var receipt = h.SeedPending();
+        h.RateLimiter.SetupSequence(r => r.TryAcquireAsync(UserId, It.IsAny<CancellationToken>()))
+            .ReturnsAsync(RateLimitDecision.GlobalQuotaExceeded)
+            .ReturnsAsync(RateLimitDecision.Allowed);
+        h.Provider.Setup(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ReceiptFetchResult.Failed(ReceiptFetchOutcome.NotYetAvailable));
+        await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Null(h.Reload(receipt.Id).FirstFetchAttemptAt);
+        var due = h.Reload(receipt.Id).NextFetchAt!.Value;
+        h.Clock.Now = due.AddTicks(-1);
+        await h.Processor.ProcessAsync(receipt.Id);
+        h.Provider.Verify(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Never);
+        h.Clock.Now = due;
+        await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(due, h.Reload(receipt.Id).FirstFetchAttemptAt);
+        Assert.Equal(due.AddHours(6), h.Reload(receipt.Id).NextFetchAt);
+    }
+
+    [Fact]
+    public async Task Code4_RetainsFirstCallAndBudget_ThenRespectsOriginalSchedule()
+    {
+        var h = new Harness(nameof(Code4_RetainsFirstCallAndBudget_ThenRespectsOriginalSchedule));
+        var receipt = h.SeedPending();
+        h.AllowQuota();
+        h.Provider.SetupSequence(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()))
+            .ReturnsAsync(ReceiptFetchResult.Failed(ReceiptFetchOutcome.RetryTooSoon))
+            .ReturnsAsync(ReceiptFetchResult.Failed(ReceiptFetchOutcome.NotYetAvailable));
+        await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(0, h.Reload(receipt.Id).FetchAttempts);
+        Assert.Equal(Now, h.Reload(receipt.Id).FirstFetchAttemptAt);
+        h.Clock.Now = Now.AddMinutes(14);
+        await h.Processor.ProcessAsync(receipt.Id);
+        h.Provider.Verify(p => p.GetReceiptAsync(It.IsAny<string>(), It.IsAny<CancellationToken>()), Times.Once);
+        h.Clock.Now = Now.AddMinutes(15);
+        var result = await h.Processor.ProcessAsync(receipt.Id);
+        Assert.Equal(TimeSpan.FromMinutes(345), result.RetryDelay);
+        Assert.Equal(Now.AddHours(6), h.Reload(receipt.Id).NextFetchAt);
+        Assert.Equal(1, h.Reload(receipt.Id).FetchAttempts);
+    }
+
+    [Fact]
     public async Task NotYetAvailable_RepeatedUntilBudgetExhausted_DeadLettersAsRetryLimit()
     {
         var h = new Harness(nameof(NotYetAvailable_RepeatedUntilBudgetExhausted_DeadLettersAsRetryLimit));
@@ -260,12 +383,14 @@ public class ReceiptFetchProcessorTests
             .ReturnsAsync(ReceiptFetchResult.Failed(ReceiptFetchOutcome.NotYetAvailable));
 
         // Attempts 1–4 reschedule; the 5th exhausts the budget.
-        var delays = new[] { TimeSpan.FromHours(6), TimeSpan.FromDays(1), TimeSpan.FromDays(3), TimeSpan.FromDays(10) };
-        for (var i = 0; i < delays.Length; i++)
+        var deadlines = new[] { Now.AddHours(6), Now.AddHours(24), Now.AddHours(72), Now.AddHours(240) };
+        for (var i = 0; i < deadlines.Length; i++)
         {
             var r = await h.Processor.ProcessAsync(receipt.Id);
             Assert.Equal(ReceiptFetchProcessingStatus.Rescheduled, r.Status);
-            Assert.Equal(delays[i], r.RetryDelay);
+            Assert.Equal(deadlines[i] - h.Clock.Now, r.RetryDelay);
+            Assert.Equal(deadlines[i], h.Reload(receipt.Id).NextFetchAt);
+            h.Clock.Now = deadlines[i];
         }
 
         var final = await h.Processor.ProcessAsync(receipt.Id);

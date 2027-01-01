@@ -2,6 +2,8 @@ import { useImportAccruals } from '@/entities/accrual'
 import { useBackgroundTasks } from '@/entities/background-task'
 import { useSessionStore } from '@/entities/session'
 import { useToastStore } from '@/shared/lib/toast'
+import { UncertainOutcomeError } from '@/shared/api/request'
+import { useSubmitGuard } from '@/shared/lib/use-submit-guard'
 
 /** Maps a failed start request to a user-facing message by HTTP status. */
 function startErrorMessage(error: Error): string {
@@ -22,17 +24,20 @@ export function useAccrualImport() {
   const track = useBackgroundTasks((s) => s.track)
   const userId = useSessionStore((s) => s.userId)
   const startMutation = useImportAccruals()
+  const guardSubmit = useSubmitGuard(startMutation.isPending)
 
   function start(file: File, onStarted?: (jobId: string) => void) {
     if (!userId) return
-    startMutation.mutate(file, {
+    guardSubmit(() => startMutation.mutate(file, {
       onSuccess: ({ jobId }) => {
         track({ id: jobId, userId, kind: 'import', label: `Импорт ФНС: ${file.name}` })
         show('Импорт запущен — результат появится, когда файл обработается', 'info')
         onStarted?.(jobId)
       },
-      onError: (error) => show(startErrorMessage(error as Error), 'error'),
-    })
+      onError: (error) => {
+        if (!(error instanceof UncertainOutcomeError)) show(startErrorMessage(error), 'error')
+      },
+    }))
   }
 
   return {

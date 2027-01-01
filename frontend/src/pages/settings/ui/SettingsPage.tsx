@@ -13,6 +13,7 @@ import {
 } from '@/shared/ui/select'
 import { Skeleton } from '@/shared/ui/skeleton'
 import { CURRENCIES } from '@/shared/lib/currencies'
+import { useSubmitGuard } from '@/shared/lib/use-submit-guard'
 
 export function SettingsPage() {
   const { data: profile, isPending } = useProfile()
@@ -39,17 +40,20 @@ export function SettingsPage() {
 
 function ProfileForm({ profile }: { profile: Profile }) {
   const updateMutation = useUpdateProfile()
+  const guardSubmit = useSubmitGuard(updateMutation.isPending)
   const [displayName, setDisplayName] = useState(profile.displayName ?? '')
   const [currency, setCurrency] = useState(profile.currency)
   const [saved, setSaved] = useState(false)
 
   function handleSubmit(e: React.FormEvent) {
     e.preventDefault()
-    setSaved(false)
-    updateMutation.mutate(
-      { displayName: displayName.trim() || null, currency },
-      { onSuccess: () => setSaved(true) },
-    )
+    guardSubmit(() => {
+      setSaved(false)
+      updateMutation.mutate(
+        { displayName: displayName.trim() || null, currency },
+        { onSuccess: () => setSaved(true) },
+      )
+    })
   }
 
   // A custom code the user may already have that isn't in the preset list.

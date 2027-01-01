@@ -1,4 +1,5 @@
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useEffect } from 'react'
+import { useMutation, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { accrualApi } from './accrual-api'
 import type { AccrualFilter, AccrualInput, AccrualListItem, PagedResult, ReceiptItemInput } from '../model/types'
 
@@ -13,6 +14,11 @@ const KEYS = {
 
 /** Terminal fetch states — once reached, the receipt-status no longer changes. */
 const TERMINAL_STATUSES = new Set(['Fetched', 'Failed', 'RetryLimit'])
+
+function refreshTotals(qc: QueryClient) {
+  void qc.invalidateQueries({ queryKey: ['dashboard'] })
+  void qc.invalidateQueries({ queryKey: ['budgets', 'progress'] })
+}
 
 export function useAccruals(filter: AccrualFilter = {}) {
   return useQuery({
@@ -74,7 +80,10 @@ export function useScanQr() {
   const qc = useQueryClient()
   return useMutation({
     mutationFn: (input: { qrRaw: string; exchangeRate?: number }) => accrualApi.scanQr(input),
-    onSuccess: () => qc.invalidateQueries({ queryKey: KEYS.all }),
+    onSuccess: () => {
+      refreshTotals(qc)
+      return qc.invalidateQueries({ queryKey: KEYS.all })
+    },
   })
 }
 
@@ -84,13 +93,23 @@ export function useScanQr() {
  * is reached so we don't poll the backend forever.
  */
 export function useReceiptStatus(accrualId: string | undefined) {
-  return useQuery({
+  const qc = useQueryClient()
+  const status = useQuery({
     queryKey: KEYS.receiptStatus(accrualId ?? '_'),
     queryFn: () => accrualApi.getReceiptStatus(accrualId!),
     enabled: !!accrualId,
     refetchInterval: (query) =>
       query.state.data && TERMINAL_STATUSES.has(query.state.data.fetchStatus) ? false : 3000,
   })
+  useEffect(() => {
+    if (!accrualId || status.data?.fetchStatus !== 'Fetched') return
+    // The provider can change the amount and merchant after the initial scan.
+    refreshTotals(qc)
+    void qc.invalidateQueries({ queryKey: KEYS.list() })
+    void qc.invalidateQueries({ queryKey: KEYS.detail(accrualId), exact: true })
+    void qc.invalidateQueries({ queryKey: KEYS.receipt(accrualId) })
+  }, [qc, accrualId, status.data?.fetchStatus])
+  return status
 }
 
 export function useCreateAccrual() {

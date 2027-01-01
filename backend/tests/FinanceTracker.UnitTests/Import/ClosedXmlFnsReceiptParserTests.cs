@@ -100,17 +100,64 @@ public class ClosedXmlFnsReceiptParserTests
         Assert.Contains("дата", result.Warnings[0]);
     }
 
-    [Fact]
-    public void UnparseableAmount_BecomesZero_AndWarned()
+    [Theory]
+    [InlineData("")]
+    [InlineData("сто")]
+    [InlineData("0")]
+    [InlineData("-10")]
+    [InlineData("0.001")]
+    [InlineData("100000000000000")]
+    [InlineData("999999999999999999999999999999999999999")]
+    [InlineData("1,234.56")]
+    public void InvalidTotal_SkipsWholeReceipt_AndKeepsOtherReceipts(string total)
     {
         using var stream = BuildWorkbook(
-            Row("01.04.2026 10:00", "сто", "Магнит 7700000001", "А", "1", "Хлеб", "100", "1", "100"));
+            Row("01.04.2026 10:00", "100", "Магнит 7700000001", "А", "1", "Хлеб", "100", "1", "100"),
+            Row("01.04.2026 10:00", total, "Магнит 7700000001", "А", "1", "Сыр", "0", "1", "-1"),
+            Row("01.04.2026 10:00", "200", "Магнит 7700000001", "А", "2", "Молоко", "0", "1", "-1"));
 
         var result = new ClosedXmlFnsReceiptParser().Parse(stream);
 
         Assert.Single(result.Receipts);
-        Assert.Equal(0m, result.Receipts[0].Total); // unreadable «Итого по чеку» → 0
-        Assert.Contains(result.Warnings, w => w.Contains("Итого по чеку"));
+        Assert.Equal("2", result.Receipts[0].ExternalNumber);
+        Assert.Equal(-1m, result.Receipts[0].Items[0].Sum);
+        Assert.Equal(2, result.RowsFailed);
+        Assert.Contains(result.Warnings, w => w.Contains("итог чека") && w.Contains("1"));
+    }
+
+    [Fact]
+    public void ConflictingTotals_SkipReceipt_AndEquivalentFormatsAreAccepted()
+    {
+        using var stream = BuildWorkbook(
+            Row("01.04.2026", "100", "Магнит 7700000001", "А", "1", "A", "0", "1", "0"),
+            Row("01.04.2026", "101", "Магнит 7700000001", "А", "1", "B", "0", "1", "0"),
+            Row("01.04.2026", "1 234,50", "Магнит 7700000001", "А", "2", "A", "0", "1", "0"),
+            Row("01.04.2026", "1234.50", "Магнит 7700000001", "А", "2", "B", "0", "1", "0"));
+
+        var result = new ClosedXmlFnsReceiptParser().Parse(stream);
+
+        Assert.Equal(2, result.RowsFailed);
+        Assert.Equal(1234.50m, Assert.Single(result.Receipts).Total);
+        Assert.Contains(result.Warnings, w => w.Contains("противоречивый"));
+    }
+
+    [Fact]
+    public void NumericCells_OutOfRangeAreRejected_AndNormalAmountsAreAccepted()
+    {
+        using var source = BuildWorkbook(
+            Row("01.04.2026", "1", "Магнит 7700000001", "А", "1", "A", "0", "1", "0"),
+            Row("01.04.2026", "1", "Магнит 7700000001", "А", "2", "B", "0", "1", "0"));
+        using var wb = new XLWorkbook(source);
+        wb.Worksheet(1).Cell(2, 2).Value = 1e100;
+        wb.Worksheet(1).Cell(3, 2).Value = 123.45;
+        using var stream = new MemoryStream();
+        wb.SaveAs(stream);
+        stream.Position = 0;
+
+        var result = new ClosedXmlFnsReceiptParser().Parse(stream);
+
+        Assert.Equal(1, result.RowsFailed);
+        Assert.Equal(123.45m, Assert.Single(result.Receipts).Total);
     }
 
     [Fact]

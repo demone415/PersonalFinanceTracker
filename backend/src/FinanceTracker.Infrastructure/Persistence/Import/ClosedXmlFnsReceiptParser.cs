@@ -107,12 +107,30 @@ public sealed partial class ClosedXmlFnsReceiptParser : IFnsReceiptParser
                         Organization = org,
                         Address = cPlace > 0 ? NullIfBlank(Text(row.Cell(cPlace))) : null,
                         Date = date,
-                        Total = ParseDecimal(row.Cell(cTotal), r, "Итого по чеку", number, warnings),
+                        Total = 0m,
                         Description = cDesc > 0 ? NullIfBlank(Text(row.Cell(cDesc))) : null,
                         Category = cCat > 0 ? NullIfBlank(Text(row.Cell(cCat))) : null,
                     };
                     byKey[key] = receipt;
                     ordered.Add(receipt);
+                }
+
+                receipt.RowCount++;
+                if (!TryParseNumber(row.Cell(cTotal), out var total) ||
+                    total <= 0m || total > 99999999999999.99m || decimal.Round(total, 2) != total)
+                {
+                    receipt.InvalidTotal = true;
+                    warnings.Add($"Строка {r}: некорректный итог чека «{Trunc(Text(row.Cell(cTotal)))}» (чек {number}); чек пропущен.");
+                }
+                else if (receipt.HasTotal && receipt.Total != total)
+                {
+                    receipt.InvalidTotal = true;
+                    warnings.Add($"Строка {r}: противоречивый итог чека {number}; чек пропущен.");
+                }
+                else
+                {
+                    receipt.Total = total;
+                    receipt.HasTotal = true;
                 }
 
                 if (goods.Length > 0)
@@ -125,7 +143,9 @@ public sealed partial class ClosedXmlFnsReceiptParser : IFnsReceiptParser
                 }
             }
 
+            rowsFailed += ordered.Where(m => m.InvalidTotal).Sum(m => m.RowCount);
             var receipts = ordered
+                .Where(m => !m.InvalidTotal)
                 .Select(m => new ParsedReceipt(
                     m.ExternalNumber, m.Inn, m.Organization, m.Address, m.Date,
                     m.Total, m.Category, m.Description, m.Items))
@@ -185,19 +205,28 @@ public sealed partial class ClosedXmlFnsReceiptParser : IFnsReceiptParser
     private static decimal ParseDecimal(
         IXLCell cell, int rowNumber, string header, string receiptNumber, List<string> warnings)
     {
-        if (cell.DataType == XLDataType.Number && cell.TryGetValue<double>(out var d))
-            return (decimal)d;
+        if (TryParseNumber(cell, out var value, NumberStyles.Any)) return value;
 
         var raw = cell.GetString().Trim();
-        if (raw.Length == 0) return 0m;
-
-        var s = raw
-            .Replace(" ", "").Replace(" ", "").Replace(',', '.');
-        if (decimal.TryParse(s, NumberStyles.Any, CultureInfo.InvariantCulture, out var v))
-            return v;
-
-        warnings.Add($"Строка {rowNumber}: неразборчивое число в «{header}» «{raw}» (чек {receiptNumber}) — принято за 0.");
+        if (raw.Length > 0)
+            warnings.Add($"Строка {rowNumber}: неразборчивое число в «{header}» «{Trunc(raw)}» (чек {receiptNumber}) — принято за 0.");
         return 0m;
+    }
+
+    private static bool TryParseNumber(IXLCell cell, out decimal value,
+        NumberStyles styles = NumberStyles.AllowLeadingSign | NumberStyles.AllowDecimalPoint)
+    {
+        if (cell.DataType == XLDataType.Number && cell.TryGetValue<double>(out var d))
+        {
+            // Excel stores up to 15 significant decimal digits in its numeric cells.
+            // Converting through that representation avoids binary floating-point
+            // artifacts masquerading as fractions of a kopeck.
+            return decimal.TryParse(d.ToString("G15", CultureInfo.InvariantCulture),
+                NumberStyles.Float, CultureInfo.InvariantCulture, out value);
+        }
+
+        var raw = cell.GetString().Trim().Replace(" ", "").Replace(" ", "").Replace(',', '.');
+        return decimal.TryParse(raw, styles, CultureInfo.InvariantCulture, out value);
     }
 
     /// <summary>
@@ -229,7 +258,10 @@ public sealed partial class ClosedXmlFnsReceiptParser : IFnsReceiptParser
         public string? Organization { get; init; }
         public string? Address { get; init; }
         public DateTimeOffset Date { get; init; }
-        public decimal Total { get; init; }
+        public decimal Total { get; set; }
+        public bool HasTotal { get; set; }
+        public bool InvalidTotal { get; set; }
+        public int RowCount { get; set; }
         public string? Description { get; init; }
         public string? Category { get; init; }
         public List<ParsedReceiptItem> Items { get; } = [];

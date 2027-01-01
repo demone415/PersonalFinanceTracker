@@ -152,8 +152,12 @@ public sealed class IdempotencyPostgresTests(AccrualPostgresFixture fixture) : I
             await new UnitOfWork(db).SaveChangesAsync();
             throw new InvalidOperationException("failure after commit");
         }));
-        var retry = await Run("POST", "same", _ => throw new InvalidOperationException("must not execute"));
+        var retry = await Run("POST", "same", _ => throw new InvalidOperationException("must not execute"),
+            http => Assert.Equal("pending", http.Response.Headers["Idempotency-Status"].ToString()));
         Assert.IsType<ConflictObjectResult>(retry);
+        var mismatch = await Run("POST", "different", _ => throw new InvalidOperationException("must not execute"),
+            http => Assert.False(http.Response.Headers.ContainsKey("Idempotency-Status")));
+        Assert.IsType<ConflictObjectResult>(mismatch);
         await using var verify = NewDb();
         Assert.Equal(1, await verify.Accruals.CountAsync());
     }

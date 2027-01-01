@@ -16,9 +16,10 @@ public class ReceiptRetryScheduleTests
         Receipt.CreateForQrScan(UserId, 10_000, DateTimeOffset.UnixEpoch, "t=1&s=1&fn=1&i=1&fp=1&n=1");
 
     [Fact]
-    public void GetNextRetryDelay_FollowsTheScheme_ThenExhausts()
+    public void GetNextRetryAt_FollowsTheScheme_ThenExhausts()
     {
         var receipt = NewPending();
+        receipt.StartFetch(DateTimeOffset.UnixEpoch);
         var expected = new[]
         {
             TimeSpan.FromHours(6),
@@ -31,13 +32,13 @@ public class ReceiptRetryScheduleTests
         {
             receipt.RecordAttempt(); // attempt N just made
             Assert.True(receipt.HasAttemptsRemaining);
-            Assert.Equal(expected[attempt], receipt.GetNextRetryDelay());
+            Assert.Equal(DateTimeOffset.UnixEpoch + expected[attempt], receipt.GetNextRetryAt());
         }
 
         // The 5th attempt spends the budget — no further delay is offered.
         receipt.RecordAttempt();
         Assert.False(receipt.HasAttemptsRemaining);
-        Assert.Null(receipt.GetNextRetryDelay());
+        Assert.Null(receipt.GetNextRetryAt());
         Assert.Equal(Receipt.MaxFetchAttempts, receipt.FetchAttempts);
     }
 

@@ -9,7 +9,7 @@ namespace FinanceTracker.Application.Features.Import;
 /// <summary>
 /// Producer side of the async FNS import (Story 6.1): stores the uploaded .xlsx in
 /// the private bucket, persists a Pending <see cref="BackgroundTask"/> for the
-/// caller and queues the background job, returning the job id to poll. Parsing,
+/// caller with a durable dispatch payload, returning the job id to poll. Parsing,
 /// dedup and persistence happen off-request in <see cref="AccrualImportProcessor"/>
 /// — the request never imports inline (ARCHITECTURE.md §async import/export).
 /// </summary>
@@ -18,7 +18,6 @@ public sealed class AccrualImportService(
     IUnitOfWork unitOfWork,
     ICurrentUserService currentUser,
     IFileStorage fileStorage,
-    IAccrualImportScheduler scheduler,
     ILogger<AccrualImportService> logger)
 {
     private const string XlsxContentType =
@@ -36,19 +35,18 @@ public sealed class AccrualImportService(
 
         var task = new BackgroundTask(userId, BackgroundTaskType.ImportFns);
 
-        // Store the source workbook under a private, task-scoped key the job reads
+        // Store the source workbook under a private, randomly generated key the job reads
         // off-request. It is never exposed to the client (no presigned URL).
-        var sourceObjectKey = $"imports/src/{task.Id:N}.xlsx";
+        var sourceObjectKey = $"imports/src/{Convert.ToHexString(System.Security.Cryptography.RandomNumberGenerator.GetBytes(32)).ToLowerInvariant()}.xlsx";
         await fileStorage.UploadAsync(sourceObjectKey, file, XlsxContentType, cancellationToken);
 
+        task.SetDispatchPayload(sourceObjectKey);
         db.BackgroundTasks.Add(task);
 
-        // Commit the task row before enqueuing, so the worker can never pick up the
-        // job before the row it reports progress on exists.
+        // Persist the task and dispatch payload atomically.
         await unitOfWork.SaveChangesAsync(cancellationToken);
 
-        scheduler.Enqueue(task.Id, sourceObjectKey);
-        logger.LogInformation("Queued FNS import job {JobId} for user {UserId}.", task.Id, userId);
+        logger.LogInformation("Accepted FNS import job {JobId} for user {UserId}.", task.Id, userId);
 
         return new ImportJobResponse(task.Id);
     }

@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react'
-import { Controller, useForm } from 'react-hook-form'
+import { Controller, useForm, useWatch } from 'react-hook-form'
 import { zodResolver } from '@hookform/resolvers/zod'
 import { useCategories } from '@/entities/category'
 import { useBaseCurrency } from '@/entities/profile'
@@ -16,6 +16,7 @@ import {
 } from '@/shared/ui/select'
 import { formatMoney } from '@/shared/lib/format'
 import { CURRENCIES } from '@/shared/lib/currencies'
+import { useSubmitGuard } from '@/shared/lib/use-submit-guard'
 import { accrualSchema, type AccrualFormValues } from '../model/accrual-schema'
 
 /** Sentinel for the "no category" option — Radix Select forbids an empty value. */
@@ -37,6 +38,7 @@ interface Props {
 }
 
 export function AccrualForm({ defaultValues, submitting, submitLabel, onSubmit, onCancel }: Props) {
+  const guardSubmit = useSubmitGuard(submitting)
   const { data: categories } = useCategories()
   const baseCurrency = useBaseCurrency()
   const [tagInput, setTagInput] = useState('')
@@ -45,7 +47,6 @@ export function AccrualForm({ defaultValues, submitting, submitLabel, onSubmit, 
     register,
     control,
     handleSubmit,
-    watch,
     setValue,
     setError,
     clearErrors,
@@ -61,7 +62,10 @@ export function AccrualForm({ defaultValues, submitting, submitLabel, onSubmit, 
     },
   })
 
-  const tags = watch('tags') ?? []
+  const [tags = [], selectedCurrency, amount, exchangeRate] = useWatch({
+    control,
+    name: ['tags', 'currency', 'amount', 'exchangeRate'],
+  })
 
   // In create mode the transaction currency should follow the user's base
   // currency, which may still be loading on first render; keep it in sync until
@@ -76,10 +80,8 @@ export function AccrualForm({ defaultValues, submitting, submitLabel, onSubmit, 
 
   // Multi-currency (Epic 8): a foreign transaction needs the rate to the base
   // currency captured at entry time so aggregates can convert it (T8.1.3).
-  const currency = (watch('currency') ?? '').trim().toUpperCase()
+  const currency = (selectedCurrency ?? '').trim().toUpperCase()
   const isForeign = currency.length === 3 && currency !== baseCurrency.toUpperCase()
-  const amount = watch('amount')
-  const exchangeRate = watch('exchangeRate')
 
   // Drop a stale rate when the currency reverts to the base one, so a base-
   // currency accrual is never sent with a leftover multiplier.
@@ -95,7 +97,7 @@ export function AccrualForm({ defaultValues, submitting, submitLabel, onSubmit, 
       setError('exchangeRate', { type: 'manual', message: `Укажите курс к ${baseCurrency}` })
       return
     }
-    onSubmit(isForeign ? values : { ...values, exchangeRate: null })
+    guardSubmit(() => onSubmit(isForeign ? values : { ...values, exchangeRate: null }))
   }
 
   function addTag() {

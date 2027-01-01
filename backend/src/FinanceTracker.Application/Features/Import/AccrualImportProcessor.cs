@@ -44,6 +44,7 @@ public sealed class AccrualImportProcessor(
     IUnitOfWork unitOfWork,
     IFnsReceiptParser parser,
     IFileStorage fileStorage,
+    IDashboardCache dashboardCache,
     TimeProvider timeProvider,
     ILogger<AccrualImportProcessor> logger)
 {
@@ -127,6 +128,9 @@ public sealed class AccrualImportProcessor(
 
             task.Complete(timeProvider.GetUtcNow());
             await unitOfWork.SaveChangesAsync(cancellationToken);
+
+            if (summary.ReceiptsImported > 0)
+                await dashboardCache.InvalidateAfterCommitAsync(task.UserId, logger);
 
             logger.LogInformation(
                 "Import task {TaskId} completed: {Imported} imported, {Skipped} duplicate, {Failed} bad row(s).",

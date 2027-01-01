@@ -65,6 +65,8 @@ public static class DependencyInjection
         // the Wolverine-backed scheduler/DLQ/publisher. The Wolverine bus itself is
         // configured on the host (Program.cs → WolverineConfiguration).
         services.AddBackgroundProcessing(configuration);
+        services.TryAddSingleton(TimeProvider.System);
+        services.AddHostedService<IdempotencyCleanupService>();
 
         AddHealthChecks(services, configuration, connectionString);
 

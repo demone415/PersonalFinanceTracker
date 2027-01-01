@@ -8,10 +8,7 @@ using Microsoft.EntityFrameworkCore;
 namespace FinanceTracker.UnitTests.ChangeLog;
 
 /// <summary>
-/// The <see cref="ChangeLogInterceptor"/> attribution rule: an HTTP request logs
-/// under the JWT caller, but a background mutation (no HTTP user — e.g. FNS import)
-/// falls back to the owned entity's own UserId so its changes still reach the
-/// per-user Журнал instead of being silently dropped.
+/// The <see cref="ChangeLogInterceptor"/> attributes entries to the entity owner.
 /// </summary>
 public class ChangeLogInterceptorTests
 {
@@ -48,10 +45,10 @@ public class ChangeLogInterceptorTests
     }
 
     [Fact]
-    public async Task HttpCreate_LogsUnderJwtCaller()
+    public async Task HttpCreate_LogsUnderEntityOwner()
     {
         var caller = Guid.Parse("00000000-0000-0000-0000-0000000000c3");
-        await using var db = NewContext(nameof(HttpCreate_LogsUnderJwtCaller),
+        await using var db = NewContext(nameof(HttpCreate_LogsUnderEntityOwner),
             new StubCurrentUser(UserId: caller, IsAdmin: false));
 
         db.Accruals.Add(new Accrual(
@@ -60,7 +57,7 @@ public class ChangeLogInterceptorTests
         await db.SaveChangesAsync();
 
         var log = await db.ChangeLogs.IgnoreQueryFilters().SingleAsync();
-        Assert.Equal(caller, log.UserId);
+        Assert.Equal(Owner, log.UserId);
     }
 
     [Fact]
@@ -93,5 +90,67 @@ public class ChangeLogInterceptorTests
         Assert.Equal(2, items.Count);
         Assert.Contains(items, n => (string?)n!["Name"] == "Хлеб");
         Assert.Contains(items, n => (string?)n!["Name"] == "Молоко");
+    }
+
+    [Fact]
+    public async Task TagsOnly_RecordsBeforeAndAfterOnce()
+    {
+        await using var db = NewContext(nameof(TagsOnly_RecordsBeforeAndAfterOnce), new StubCurrentUser(Owner, false));
+        var accrual = new Accrual(Owner, 10m, DateTimeOffset.UtcNow, AccrualType.Expense);
+        accrual.SetTags(["old", "shared"]);
+        db.Accruals.Add(accrual);
+        await db.SaveChangesAsync();
+        accrual.SetTags(["new", "shared"]);
+        await db.SaveChangesAsync();
+        var log = await db.ChangeLogs.SingleAsync(l => l.Action == "Update");
+        Assert.Contains("old", log.ValuesBefore);
+        Assert.Contains("new", log.ValuesAfter);
+        Assert.Contains("shared", log.ValuesBefore);
+        Assert.Contains("shared", log.ValuesAfter);
+    }
+
+    [Fact]
+    public async Task ReceiptItemsOnly_AddEditDelete_AreLoggedOnceEach()
+    {
+        await using var db = NewContext(nameof(ReceiptItemsOnly_AddEditDelete_AreLoggedOnceEach), new StubCurrentUser(Owner, false));
+        var receipt = Receipt.CreateManual(Owner, 1000, DateTimeOffset.UtcNow);
+        var accrual = new Accrual(Owner, 10m, DateTimeOffset.UtcNow, AccrualType.Expense);
+        accrual.SetReceipt(receipt.Id);
+        db.Receipts.Add(receipt); db.Accruals.Add(accrual);
+        await db.SaveChangesAsync();
+        var item = new ReceiptItem(receipt.Id, "old", 10m, 1m, 10m);
+        receipt.AddItem(item); await db.SaveChangesAsync();
+        item.Update("new", 12m, 1m, 12m); await db.SaveChangesAsync();
+        receipt.RemoveItem(item); await db.SaveChangesAsync();
+        var logs = await db.ChangeLogs.Where(l => l.Action == "Update").ToListAsync();
+        Assert.Equal(3, logs.Count);
+        Assert.Contains("old", logs[0].ValuesAfter);
+        Assert.Contains("old", logs[1].ValuesBefore);
+        Assert.Contains("new", logs[1].ValuesAfter);
+        Assert.Contains("new", logs[2].ValuesBefore);
+    }
+
+    [Fact]
+    public async Task TagsAndItemsChangedTogether_ProduceOneEntryWithoutLeakingOtherReceipt()
+    {
+        await using var db = NewContext(nameof(TagsAndItemsChangedTogether_ProduceOneEntryWithoutLeakingOtherReceipt), new StubCurrentUser(Owner, true));
+        var other = Guid.NewGuid();
+        var receipt = Receipt.CreateManual(Owner, 1000, DateTimeOffset.UtcNow);
+        var foreign = Receipt.CreateManual(other, 1000, DateTimeOffset.UtcNow);
+        var accrual = new Accrual(Owner, 10m, DateTimeOffset.UtcNow, AccrualType.Expense);
+        accrual.SetReceipt(receipt.Id); accrual.SetTags(["before"]);
+        var legacy = new Accrual(Owner, 1m, DateTimeOffset.UtcNow, AccrualType.Expense);
+        legacy.SetReceipt(foreign.Id);
+        db.Receipts.AddRange(receipt, foreign); db.Accruals.AddRange(accrual, legacy);
+        await db.SaveChangesAsync();
+        accrual.SetTags(["after"]);
+        receipt.AddItem(new ReceiptItem(receipt.Id, "own item", 1m, 1m, 1m));
+        foreign.AddItem(new ReceiptItem(foreign.Id, "foreign secret", 1m, 1m, 1m));
+        await db.SaveChangesAsync();
+        var log = await db.ChangeLogs.SingleAsync(l => l.Action == "Update");
+        Assert.Contains("before", log.ValuesBefore);
+        Assert.Contains("after", log.ValuesAfter);
+        Assert.Contains("own item", log.ValuesAfter);
+        Assert.DoesNotContain("foreign secret", log.ValuesAfter);
     }
 }

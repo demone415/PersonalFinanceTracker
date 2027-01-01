@@ -8,9 +8,12 @@ import { Label } from '@/shared/ui/label'
 import { useCapabilities } from '@/entities/capabilities'
 import { QrScanner, ReceiptStatusIndicator } from '@/features/receipt-scan'
 import { Button } from '@/shared/ui/button'
+import { UncertainOutcomeError } from '@/shared/api/request'
+import { useSubmitGuard } from '@/shared/lib/use-submit-guard'
 
 /** Maps a failed scan-qr request to a user-facing message by HTTP status. */
 function scanErrorMessage(error: Error): string {
+  if (error instanceof UncertainOutcomeError) return error.message
   const status = Number(error.message.match(/Request failed: (\d+)/)?.[1])
   if (status === 400) return 'Проверьте QR-код и курс валюты, затем попробуйте снова.'
   if (status === 429) return 'Слишком много сканирований. Подождите немного и попробуйте позже.'
@@ -21,6 +24,7 @@ function scanErrorMessage(error: Error): string {
 export function ScanPage() {
   const { data: capabilities } = useCapabilities()
   const scanMutation = useScanQr()
+  const guardSubmit = useSubmitGuard(scanMutation.isPending)
   const { data: profile, isError: profileError } = useProfile()
   const [exchangeRate, setExchangeRate] = useState('')
   const [result, setResult] = useState<ScanQrResult | null>(null)
@@ -30,7 +34,7 @@ export function ScanPage() {
 
   function handleDecode(qrRaw: string) {
     const rate = Number(exchangeRate)
-    scanMutation.mutate({ qrRaw, exchangeRate: profile?.currency !== 'RUB' ? rate : undefined }, { onSuccess: setResult })
+    guardSubmit(() => scanMutation.mutate({ qrRaw, exchangeRate: profile?.currency !== 'RUB' ? rate : undefined }, { onSuccess: setResult }))
   }
 
   function reset() {
