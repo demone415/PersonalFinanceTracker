@@ -1,4 +1,5 @@
 using FinanceTracker.Domain.Enums;
+using System.Text.Json.Serialization;
 
 namespace FinanceTracker.Application.Features.Accruals;
 
@@ -19,7 +20,9 @@ public sealed record AccrualDto(
     Guid? GroupId,
     Guid? ReceiptId,
     IReadOnlyList<string> Tags,
-    DateTimeOffset CreatedAt);
+    DateTimeOffset CreatedAt,
+    Guid? ProjectId = null,
+    string? ProjectName = null);
 
 public sealed record AccrualListItemDto(
     Guid Id,
@@ -33,7 +36,9 @@ public sealed record AccrualListItemDto(
     string? CategoryIcon,
     string? Description,
     bool IncludeInStats,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags,
+    Guid? ProjectId = null,
+    string? ProjectName = null);
 
 public sealed record PagedResult<T>(
     IReadOnlyList<T> Items,
@@ -54,7 +59,10 @@ public sealed record CreateAccrualRequest(
     bool IncludeInStats,
     Guid? GroupId,
     decimal? ExchangeRate,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags)
+{
+    public Guid? ProjectId { get; init; }
+}
 
 public sealed record UpdateAccrualRequest(
     decimal Amount,
@@ -66,7 +74,23 @@ public sealed record UpdateAccrualRequest(
     bool IncludeInStats,
     Guid? GroupId,
     decimal? ExchangeRate,
-    IReadOnlyList<string> Tags);
+    IReadOnlyList<string> Tags)
+{
+    private Guid? _projectId;
+    public Guid? ProjectId { get => _projectId; init { _projectId = value; HasProjectId = true; } }
+    [JsonIgnore] public bool HasProjectId { get; private init; }
+}
+
+public sealed class SetAccrualProjectRequest
+{
+    [JsonRequired] public Guid? ProjectId { get; init; }
+}
+
+public sealed class BulkAccrualProjectRequest
+{
+    public IReadOnlyList<Guid>? AccrualIds { get; init; }
+    [JsonRequired] public Guid? ProjectId { get; init; }
+}
 
 public sealed record AccrualFilterRequest(
     int Page = 1,
@@ -76,7 +100,9 @@ public sealed record AccrualFilterRequest(
     Guid? CategoryId = null,
     decimal? AmountMin = null,
     decimal? AmountMax = null,
-    AccrualType? Type = null);
+    AccrualType? Type = null,
+    Guid? ProjectId = null,
+    bool WithoutProject = false);
 
 // Receipt DTOs
 public sealed record ReceiptDto(

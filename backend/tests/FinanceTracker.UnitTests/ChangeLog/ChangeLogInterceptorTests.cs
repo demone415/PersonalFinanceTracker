@@ -153,4 +153,41 @@ public class ChangeLogInterceptorTests
         Assert.Contains("own item", log.ValuesAfter);
         Assert.DoesNotContain("foreign secret", log.ValuesAfter);
     }
+
+    [Fact]
+    public async Task ProjectsAndAssignments_AreLoggedForOwnerWithoutNavigations()
+    {
+        await using var db = NewContext(Guid.NewGuid().ToString(), new StubCurrentUser(Guid.NewGuid(), true));
+        var project = new Project(Owner, "Trip");
+        var accrual = new Accrual(Owner, 10m, DateTimeOffset.UtcNow, AccrualType.Expense);
+        var unitOfWork = new UnitOfWork(db);
+        db.Projects.Add(project);
+        db.Accruals.Add(accrual);
+        await unitOfWork.SaveChangesAsync();
+        accrual.AssignProject(project);
+        await unitOfWork.SaveChangesAsync();
+        project.Archive();
+        await unitOfWork.SaveChangesAsync();
+        project.Restore();
+        await unitOfWork.SaveChangesAsync();
+        accrual.RemoveProject();
+        await unitOfWork.SaveChangesAsync();
+        db.Projects.Remove(project);
+        await unitOfWork.SaveChangesAsync();
+        var logs = await db.ChangeLogs.ToListAsync();
+        Assert.All(logs, log => Assert.Equal(Owner, log.UserId));
+        Assert.Equal(4, logs.Count(l => l.EntityType == "Project"));
+        var updates = logs.Where(l => l.EntityType == "Accrual" && l.Action == "Update").ToList();
+        Assert.Equal(2, updates.Count);
+        Assert.Contains(updates, log => log.ValuesAfter!.Contains(project.Id.ToString())
+            && !log.ValuesBefore!.Contains(project.Id.ToString()));
+        Assert.Contains(updates, log => log.ValuesBefore!.Contains(project.Id.ToString())
+            && !log.ValuesAfter!.Contains(project.Id.ToString()));
+        Assert.All(logs, log =>
+        {
+            Assert.DoesNotContain("xmin", log.ValuesBefore ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+            Assert.DoesNotContain("xmin", log.ValuesAfter ?? string.Empty, StringComparison.OrdinalIgnoreCase);
+        });
+    }
+
 }

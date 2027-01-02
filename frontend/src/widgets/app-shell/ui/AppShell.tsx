@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Link, NavLink, Outlet } from 'react-router-dom'
 import {
-  LayoutDashboard, PieChart, ArrowLeftRight, Shapes, Target, History,
+  LayoutDashboard, PieChart, ArrowLeftRight, Shapes, History, Ellipsis,
   QrCode, Shield, LogOut, X, Wallet, Settings, FileSpreadsheet, type LucideIcon,
 } from 'lucide-react'
 import { supabase } from '@/shared/api/supabase'
@@ -24,7 +24,6 @@ const PRIMARY_NAV: NavItem[] = [
   { to: '/dashboard', label: 'Аналитика', icon: PieChart },
   { to: '/accruals', label: 'Начисления', icon: ArrowLeftRight },
   { to: '/categories', label: 'Категории', icon: Shapes },
-  { to: '/budgets', label: 'Бюджеты', icon: Target },
   { to: '/journal', label: 'Журнал', icon: History },
   { to: '/settings', label: 'Настройки', icon: Settings },
 ]
@@ -155,7 +154,7 @@ export function AppShell() {
           onClick={() => setMoreOpen(true)}
           className="flex flex-1 flex-col items-center gap-0.5 py-1 text-[10px] text-muted-foreground"
         >
-          <Target className="size-5" />
+          <Ellipsis className="size-5" />
           Ещё
         </button>
       </nav>
@@ -177,7 +176,6 @@ export function AppShell() {
               </Button>
             </div>
             <SheetLink to="/dashboard" icon={PieChart} label="Аналитика" onClick={() => setMoreOpen(false)} />
-            <SheetLink to="/budgets" icon={Target} label="Бюджеты" onClick={() => setMoreOpen(false)} />
             <SheetLink to="/journal" icon={History} label="Журнал" onClick={() => setMoreOpen(false)} />
             <SheetLink to="/import" icon={FileSpreadsheet} label="Импорт ФНС" onClick={() => setMoreOpen(false)} />
             <SheetLink to="/settings" icon={Settings} label="Настройки" onClick={() => setMoreOpen(false)} />

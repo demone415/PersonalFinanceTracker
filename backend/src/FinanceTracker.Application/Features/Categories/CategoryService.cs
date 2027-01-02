@@ -54,10 +54,6 @@ public sealed class CategoryService(
     public async Task DeleteAsync(Guid id, CancellationToken cancellationToken = default)
     {
         var category = await FindOwnedAsync(id, cancellationToken);
-        // Load dependents so database cascades are visible to the audit interceptor.
-        var budgets = await db.MonthlyBudgets.IgnoreQueryFilters()
-            .Where(b => b.CategoryId == id).ToListAsync(cancellationToken);
-        db.MonthlyBudgets.RemoveRange(budgets);
         db.Categories.Remove(category);
         await unitOfWork.SaveChangesAsync(cancellationToken);
     }

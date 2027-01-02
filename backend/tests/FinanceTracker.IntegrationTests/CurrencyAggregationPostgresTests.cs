@@ -1,5 +1,4 @@
 using FinanceTracker.Application.Common.Interfaces;
-using FinanceTracker.Application.Features.Budgets;
 using FinanceTracker.Application.Features.Dashboard;
 using FinanceTracker.Domain.Entities;
 using FinanceTracker.Domain.Enums;
@@ -15,9 +14,7 @@ namespace FinanceTracker.IntegrationTests;
 /// on the EF in-memory provider, which evaluates LINQ in C# and therefore cannot
 /// prove the conversion expression — <c>(CASE … ) * COALESCE("ExchangeRate", 1)</c>
 /// inside <c>SUM</c> with a <c>GROUP BY</c> — actually translates to and runs as
-/// SQL. This exercises all three aggregation sites end to end:
-/// <see cref="DashboardService"/> summary + expenses-by-category and
-/// <see cref="BudgetService.GetProgressAsync"/>.
+/// SQL. This exercises <see cref="DashboardService"/> summary and expenses-by-category.
 /// </summary>
 [Trait("Category", "Integration")]
 public sealed class CurrencyAggregationPostgresTests : IAsyncLifetime
@@ -38,7 +35,7 @@ public sealed class CurrencyAggregationPostgresTests : IAsyncLifetime
 
             // Our migrations add raw-SQL FKs to the GoTrue-owned auth.users table,
             // which a bare Postgres image lacks. Create a minimal stub and a row for
-            // the test user so the categories/monthly_budgets FKs are satisfiable.
+            // the test user so the category FKs are satisfiable.
             await using var ctx = NewContext(new StubCurrentUser(User, IsAdmin: false));
             await ctx.Database.ExecuteSqlRawAsync(
                 "CREATE SCHEMA IF NOT EXISTS auth; " +
@@ -88,7 +85,6 @@ public sealed class CurrencyAggregationPostgresTests : IAsyncLifetime
         await using (var seed = NewContext(new StubCurrentUser(User, IsAdmin: false)))
         {
             seed.Categories.Add(Category.CreateSystem(Groceries, "Продукты", "shopping-cart", "#22c55e"));
-            seed.MonthlyBudgets.Add(new MonthlyBudget(User, Groceries, 2026, 6, 10_000m));
 
             // Income: 1000 RUB (1:1) + 100 USD @ 90 = 9000 → 10 000.
             seed.Accruals.Add(new Accrual(User, 1_000m, On(2026, 6, 4), AccrualType.Income));
@@ -109,7 +105,6 @@ public sealed class CurrencyAggregationPostgresTests : IAsyncLifetime
 
         await using var ctx = NewContext(new StubCurrentUser(User, IsAdmin: false));
         var dashboard = new DashboardService(ctx, new PassThroughCache(), ctx.CurrentUser);
-        var budgets = new BudgetService(ctx, new UnitOfWork(ctx), ctx.CurrentUser);
 
         var summary = await dashboard.GetSummaryAsync(2026, 6);
         Assert.Equal(10_000m, summary.MonthIncome);
@@ -121,10 +116,5 @@ public sealed class CurrencyAggregationPostgresTests : IAsyncLifetime
         var groceriesExpense = byCategory.Single(c => c.CategoryId == Groceries);
         Assert.Equal(8_000m, groceriesExpense.Amount);
 
-        var progress = await budgets.GetProgressAsync(2026, 6);
-        var groceriesBudget = progress.Single(p => p.CategoryId == Groceries);
-        Assert.Equal(8_000m, groceriesBudget.SpentAmount);
-        Assert.Equal(2_000m, groceriesBudget.RemainingAmount);
-        Assert.Equal(80d, groceriesBudget.Percentage);
     }
 }

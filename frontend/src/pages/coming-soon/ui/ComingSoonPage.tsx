@@ -2,7 +2,7 @@ import { Link } from 'react-router-dom'
 import { Construction } from 'lucide-react'
 import { Button } from '@/shared/ui/button'
 
-/** Generic placeholder for sections not yet implemented (budgets, journal, scan). */
+/** Generic placeholder for sections not yet implemented (journal, scan). */
 export function ComingSoonPage({ title }: { title: string }) {
   return (
     <main className="flex min-h-[60svh] flex-col items-center justify-center gap-4 p-8 text-center">

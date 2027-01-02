@@ -17,7 +17,6 @@ const TERMINAL_STATUSES = new Set(['Fetched', 'Failed', 'RetryLimit'])
 
 function refreshTotals(qc: QueryClient) {
   void qc.invalidateQueries({ queryKey: ['dashboard'] })
-  void qc.invalidateQueries({ queryKey: ['budgets', 'progress'] })
 }
 
 export function useAccruals(filter: AccrualFilter = {}) {

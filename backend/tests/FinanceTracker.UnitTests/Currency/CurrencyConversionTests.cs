@@ -1,7 +1,6 @@
 using FinanceTracker.Application.Common.Exceptions;
 using FinanceTracker.Application.Common.Interfaces;
 using FinanceTracker.Application.Features.Accruals;
-using FinanceTracker.Application.Features.Budgets;
 using FinanceTracker.Application.Features.Dashboard;
 using FinanceTracker.Domain.Entities;
 using FinanceTracker.Domain.Enums;
@@ -15,8 +14,7 @@ namespace FinanceTracker.UnitTests.Currency;
 /// Verifies multi-currency aggregation (Epic 8, T8.1.4): every aggregate converts
 /// each accrual to the user's base currency via the rate captured at transaction
 /// time (<see cref="Accrual.AmountInBaseCurrency"/> — a null rate is 1:1), and the
-/// rule is applied consistently in <see cref="DashboardService"/> and
-/// <see cref="BudgetService"/> so figures stay aligned.
+/// rule is applied in <see cref="DashboardService"/>.
 /// </summary>
 public class CurrencyConversionTests
 {
@@ -110,32 +108,6 @@ public class CurrencyConversionTests
 
         var groceries = byCategory.Single(c => c.CategoryId == Groceries);
         Assert.Equal(6_000m, groceries.Amount);
-    }
-
-    [Fact]
-    public async Task BudgetProgress_ConvertsForeignSpendToBaseCurrency()
-    {
-        const string db = nameof(BudgetProgress_ConvertsForeignSpendToBaseCurrency);
-        using (var seed = NewContext(new StubCurrentUser(User, IsAdmin: true), db))
-        {
-            seed.Categories.Add(Category.CreateSystem(Groceries, "Продукты", "shopping-cart", "#22c55e"));
-            seed.MonthlyBudgets.Add(new MonthlyBudget(User, Groceries, 2026, 6, 10_000m));
-            // Spend: 3000 RUB (1:1) + 20 USD @ 100 = 2000 → 5000 of a 10 000 limit = 50%.
-            seed.Accruals.Add(new Accrual(User, 3_000m, On(2026, 6, 3), AccrualType.Expense, categoryId: Groceries));
-            seed.Accruals.Add(new Accrual(User, 20m, On(2026, 6, 8), AccrualType.Expense,
-                currency: "USD", categoryId: Groceries, exchangeRate: 100m));
-            await seed.SaveChangesAsync();
-        }
-
-        using var ctx = NewContext(new StubCurrentUser(User, IsAdmin: false), db);
-        var budgets = new BudgetService(ctx, new NoopUnitOfWork(ctx), ctx.CurrentUser);
-
-        var progress = await budgets.GetProgressAsync(2026, 6);
-
-        var groceries = progress.Single(p => p.CategoryId == Groceries);
-        Assert.Equal(5_000m, groceries.SpentAmount);
-        Assert.Equal(5_000m, groceries.RemainingAmount);
-        Assert.Equal(50d, groceries.Percentage);
     }
 
     // ── Foreign-currency rate enforcement (the API is the source of truth) ───────

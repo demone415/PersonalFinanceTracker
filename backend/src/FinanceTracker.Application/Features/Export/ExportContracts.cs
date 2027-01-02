@@ -14,7 +14,7 @@ public sealed record AccrualExportFilter(
     Guid? CategoryId = null,
     decimal? AmountMin = null,
     decimal? AmountMax = null,
-    AccrualType? Type = null);
+    AccrualType? Type = null, Guid? ProjectId = null, bool WithoutProject = false);
 
 /// <summary>Response of <c>POST /accruals/export</c> (202 Accepted): the id to poll.</summary>
 public sealed record ExportJobResponse(Guid JobId);

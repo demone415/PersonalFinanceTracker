@@ -48,6 +48,22 @@ public sealed class AccrualsController : ControllerBase
         CancellationToken cancellationToken) =>
         service.UpdateAsync(id, request, cancellationToken);
 
+    [HttpPut("{id:guid}/project")]
+    public async Task<IActionResult> SetProject(Guid id, [FromBody] SetAccrualProjectRequest request,
+        [FromServices] AccrualService service, CancellationToken cancellationToken)
+    {
+        await service.SetProjectAsync(id, request, cancellationToken);
+        return NoContent();
+    }
+
+    [HttpPut("bulk/project")]
+    public async Task<IActionResult> SetProjects([FromBody] BulkAccrualProjectRequest request,
+        [FromServices] AccrualService service, CancellationToken cancellationToken)
+    {
+        await service.SetProjectsAsync(request, cancellationToken);
+        return NoContent();
+    }
+
     [HttpDelete("{id:guid}")]
     public async Task<IActionResult> Delete(
         Guid id,
@@ -89,6 +105,7 @@ public sealed class AccrualsController : ControllerBase
     [RequestSizeLimit(20 * 1024 * 1024)]
     public async Task<ActionResult<ImportJobResponse>> Import(
         IFormFile file,
+        [FromForm] Guid? projectId,
         [FromServices] AccrualImportService service,
         CancellationToken cancellationToken)
     {
@@ -96,7 +113,7 @@ public sealed class AccrualsController : ControllerBase
             throw new ValidationException("Не приложен файл для импорта.");
 
         await using var stream = file.OpenReadStream();
-        var response = await service.CreateImportAsync(stream, cancellationToken);
+        var response = await service.CreateImportAsync(stream, cancellationToken, projectId);
         return Accepted($"/api/v1/jobs/{response.JobId}", response);
     }
 

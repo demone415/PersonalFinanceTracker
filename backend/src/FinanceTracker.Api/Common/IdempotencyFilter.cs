@@ -39,7 +39,7 @@ public sealed class IdempotencyFilter : IAsyncActionFilter
         var userId = user.UserId.Value;
         var method = request.Method;
         var path = (request.PathBase + request.Path).Value ?? string.Empty;
-        var fingerprint = await FingerprintAsync(request);
+        var fingerprint = await FingerprintAsync(request, user.IsAdmin);
         var now = DateTimeOffset.UtcNow;
         var lookup = db.IdempotencyRecords.AsNoTracking().Where(r =>
             r.Key == key && r.UserId == userId && r.RequestMethod == method && r.RequestPath == path);
@@ -127,9 +127,13 @@ public sealed class IdempotencyFilter : IAsyncActionFilter
             },
         };
 
-    private static async Task<string> FingerprintAsync(HttpRequest request)
+    private static async Task<string> FingerprintAsync(HttpRequest request, bool isAdmin)
     {
         using var hash = IncrementalHash.CreateHash(HashAlgorithmName.SHA256);
+        // Keep the reservation key stable across role changes, but never replay a
+        // privileged response (or repeat its write) under different privileges.
+        // Legacy fingerprints intentionally conflict until their reservation expires.
+        hash.AppendData(Encoding.UTF8.GetBytes(isAdmin ? "role:admin\n" : "role:user\n"));
         if (request.HasFormContentType)
         {
             var form = await request.ReadFormAsync(request.HttpContext.RequestAborted);

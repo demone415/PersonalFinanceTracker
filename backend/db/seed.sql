@@ -17,8 +17,7 @@
 --     per user (Хобби, Питомцы)
 --   • receipts with line items for the "checkable" categories
 --     (Продукты, Кафе и рестораны, Одежда)
---   • monthly budgets (7 categories) for both regular users across all six months
---   • a "Create" journal entry (public.change_logs) for every accrual and budget,
+--   • a "Create" journal entry (public.change_logs) for every accrual,
 --     mirroring the ChangeLogInterceptor snapshot — raw SQL inserts don't run the
 --     EF interceptor, so the Журнал would otherwise be empty for seed data
 -- ============================================================================
@@ -61,7 +60,7 @@ RETURNS text LANGUAGE sql IMMUTABLE AS $$
 $$;
 
 -- Write a "Create" journal row mirroring the ChangeLogInterceptor's snapshot
--- (valuesAfter only). Every seeded accrual/budget gets one, since raw SQL inserts
+-- (valuesAfter only). Every seeded accrual gets one, since raw SQL inserts
 -- don't run the EF interceptor.
 CREATE OR REPLACE FUNCTION pg_temp.add_changelog(
   p_user uuid, p_entity_type text, p_entity_id uuid, p_after jsonb, p_at timestamptz)
@@ -242,8 +241,8 @@ DECLARE
   v_months  date[]    := ARRAY['2026-01-01','2026-02-01','2026-03-01',
                                '2026-04-01','2026-05-01','2026-06-01']::date[];
 
-  ui int; v_user uuid; v_mon date; v_maxday int; v_y int; v_m int;
-  k int; f numeric; v_expenses numeric; v_bonus numeric;
+  ui int; v_user uuid; v_mon date; v_maxday int;
+  k int; v_expenses numeric; v_bonus numeric;
 BEGIN
   IF EXISTS (SELECT 1 FROM public.user_profiles) THEN
     RAISE NOTICE 'Seed: data already present — skipping.';
@@ -379,38 +378,7 @@ BEGIN
       END IF;
     END LOOP;
 
-    -- 3. Monthly budgets — all six months × 7 categories. Limits sit a bit
-    -- above typical monthly spend; scaled up for the higher-income user.
-    f := CASE WHEN ui = 2 THEN 1.3 ELSE 1.0 END;
-    FOREACH v_mon IN ARRAY v_months LOOP
-      v_y := extract(year  FROM v_mon)::int;
-      v_m := extract(month FROM v_mon)::int;
-      INSERT INTO public.monthly_budgets
-        ("Id","UserId","CategoryId","Year","Month","LimitAmount","Currency")
-      VALUES
-        (gen_random_uuid(), v_user, c_groceries, v_y, v_m, round(45000 * f), 'RUB'),
-        (gen_random_uuid(), v_user, c_rest,      v_y, v_m, round(18000 * f), 'RUB'),
-        (gen_random_uuid(), v_user, c_transport, v_y, v_m, round(12000 * f), 'RUB'),
-        (gen_random_uuid(), v_user, c_enter,     v_y, v_m, round( 9000 * f), 'RUB'),
-        (gen_random_uuid(), v_user, c_clothing,  v_y, v_m, round(12000 * f), 'RUB'),
-        (gen_random_uuid(), v_user, c_edu,       v_y, v_m, round( 8000 * f), 'RUB'),
-        (gen_random_uuid(), v_user, c_comms,     v_y, v_m, round( 1500 * f), 'RUB');
-
-      -- A "Create" journal entry per budget just inserted for this month.
-      INSERT INTO public.change_logs
-        ("Id","UserId","EntityType","EntityId","Action","Timestamp","ValuesBefore","ValuesAfter")
-      SELECT gen_random_uuid(), b."UserId", 'MonthlyBudget', b."Id", 'Create',
-             make_timestamptz(b."Year", b."Month", 1, 0, 0, 0), NULL,
-             jsonb_build_object(
-               'LimitAmount', b."LimitAmount",
-               'Year',        b."Year",
-               'Month',       b."Month",
-               'CategoryId',  b."CategoryId",
-               'Currency',    b."Currency")::text
-        FROM public.monthly_budgets b
-       WHERE b."UserId" = v_user AND b."Year" = v_y AND b."Month" = v_m;
-    END LOOP;
   END LOOP;
 
-  RAISE NOTICE 'Seed: done — 3 users, 720 accruals over 6 months, 14 categories, budgets.';
+  RAISE NOTICE 'Seed: done — 3 users, 720 accruals over 6 months, 14 categories.';
 END $$;

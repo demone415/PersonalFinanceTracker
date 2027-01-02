@@ -2,7 +2,7 @@
 export interface Profile {
   id: string
   displayName?: string
-  /** Base currency (ISO 4217) — the unit dashboards and budgets are shown in. */
+  /** Base currency (ISO 4217) — the unit dashboards are shown in. */
   currency: string
 }
 

@@ -1,5 +1,4 @@
 using FinanceTracker.Application.Features.Accruals;
-using FinanceTracker.Application.Features.Budgets;
 using FinanceTracker.Application.Features.Categories;
 using FinanceTracker.Application.Features.ChangeLog;
 using FinanceTracker.Application.Features.Dashboard;
@@ -7,6 +6,7 @@ using FinanceTracker.Application.Features.Export;
 using FinanceTracker.Application.Features.Import;
 using FinanceTracker.Application.Features.Jobs;
 using FinanceTracker.Application.Features.Profile;
+using FinanceTracker.Application.Features.Projects;
 using FinanceTracker.Application.Features.Receipts;
 using FluentValidation;
 using Microsoft.Extensions.DependencyInjection;
@@ -22,11 +22,11 @@ public static class DependencyInjection
         services.AddValidatorsFromAssemblyContaining<CreateCategoryRequestValidator>();
 
         services.AddScoped<CategoryService>();
-        services.AddScoped<BudgetService>();
         services.AddScoped<AccrualService>();
         services.AddScoped<DashboardService>();
         services.AddScoped<ChangeLogService>();
         services.AddScoped<ProfileService>();
+        services.AddScoped<ProjectService>();
 
         // Receipt fetching (Story 4.2): the QR-scan producer and the background
         // processor that turns a provider outcome into a receipt state transition.

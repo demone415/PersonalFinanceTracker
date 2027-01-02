@@ -28,7 +28,6 @@ export function useUpdateProfile() {
     mutationFn: (input: ProfileUpdateInput) => profileApi.update(input),
     onSuccess: (profile: Profile) => {
       queryClient.setQueryData(profileKey, profile)
-      return queryClient.invalidateQueries({ queryKey: ['budgets', 'progress'] })
     },
   })
 }

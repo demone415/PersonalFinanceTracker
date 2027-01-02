@@ -42,7 +42,7 @@ public class CsvAccrualExporterTests
         var lines = csv.Split("\r\n", StringSplitOptions.RemoveEmptyEntries);
         Assert.Single(lines);
         Assert.Equal(
-            "Date,Type,Amount,Currency,ExchangeRate,AmountInBaseCurrency,Category,Description,IncludeInStats,GroupId,Tags",
+            "Date,Type,Amount,Currency,ExchangeRate,AmountInBaseCurrency,Category,Description,IncludeInStats,GroupId,Tags,ProjectId,ProjectName",
             lines[0]);
     }
 
@@ -113,4 +113,18 @@ public class CsvAccrualExporterTests
         var csv = Decode(_exporter.Export([Row(tags: ["food", "lunch"])]));
         Assert.Contains("food; lunch", csv);
     }
+
+    [Fact]
+    public void ProjectFields_AreEscapedAndSpreadsheetFormulasNeutralized()
+    {
+        var id = Guid.NewGuid();
+        var group = Guid.NewGuid();
+        var row = Row(groupId: group, description: "=1+1") with { ProjectId = id, ProjectName = "@trip, \"summer\"" };
+        var csv = Decode(_exporter.Export([row]));
+        Assert.Contains(group.ToString(), csv);
+        Assert.Contains(id.ToString(), csv);
+        Assert.Contains("'=1+1", csv);
+        Assert.Contains("\"'@trip, \"\"summer\"\"\"", csv);
+    }
+
 }

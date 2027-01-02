@@ -20,7 +20,7 @@ public sealed class ChangeLogInterceptor(ICurrentUserService currentUser) : Save
     private static readonly HashSet<Type> TrackedTypes =
     [
         typeof(Accrual),
-        typeof(MonthlyBudget), // Подготовка.md: budget changes are logged too
+        typeof(Project),
         typeof(ChangeLog), // excluded below — prevents recursion
     ];
 
@@ -128,14 +128,23 @@ public sealed class ChangeLogInterceptor(ICurrentUserService currentUser) : Save
     {
         return entry.State switch
         {
-            EntityState.Added => ("Create", null, ToJson(entry.CurrentValues.ToObject())),
-            EntityState.Deleted => ("Delete", ToJson(entry.OriginalValues.ToObject()), null),
-            _ => ("Update", ToJson(entry.OriginalValues.ToObject()), ToJson(entry.CurrentValues.ToObject())),
+            EntityState.Added => ("Create", null, ToJson(entry.CurrentValues)),
+            EntityState.Deleted => ("Delete", ToJson(entry.OriginalValues), null),
+            _ => ("Update", ToJson(entry.OriginalValues), ToJson(entry.CurrentValues)),
         };
     }
 
-    private static JsonObject? ToJson(object? obj) =>
-        obj is null ? null : JsonSerializer.SerializeToNode(obj, SnapshotOptions)?.AsObject();
+    private static JsonObject ToJson(PropertyValues values)
+    {
+        var snapshot = new JsonObject();
+        foreach (var property in values.Properties)
+        {
+            if (property.IsShadowProperty()) continue;
+            var value = values[property];
+            snapshot[property.Name] = value is null ? null : JsonSerializer.SerializeToNode(value, value.GetType(), SnapshotOptions);
+        }
+        return snapshot;
+    }
 
     /// <summary>
     /// Folds a receipt's added/removed line items into an accrual snapshot under

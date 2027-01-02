@@ -1,4 +1,5 @@
 using System.Text.Json;
+using FinanceTracker.Application.Features.Projects;
 using FinanceTracker.Application.Common.Exceptions;
 using FinanceTracker.Application.Common.Interfaces;
 using FinanceTracker.Domain.Entities;
@@ -27,6 +28,7 @@ public sealed class AccrualExportService(
         var userId = currentUser.UserId
             ?? throw new ForbiddenAccessException("Authentication required.");
 
+        ProjectFilter.Validate(filter.ProjectId, filter.WithoutProject);
         var task = new BackgroundTask(userId, BackgroundTaskType.ExportCsv);
         task.SetDispatchPayload(JsonSerializer.Serialize(filter));
         db.BackgroundTasks.Add(task);

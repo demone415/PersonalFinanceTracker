@@ -47,6 +47,7 @@ public static class DependencyInjection
         });
 
         services.AddScoped<IUnitOfWork, UnitOfWork>();
+        services.AddScoped<IUserExistence, UserExistence>();
         services.AddScoped<IApplicationDbContext>(sp => sp.GetRequiredService<AppDbContext>());
 
         // Data-isolation caller context (T1.2.3): reads UserId / IsAdmin from the
